@@ -11,6 +11,13 @@ final class RoutingSaveGuard
     public const PERSIST_ENABLED = false;
     private const FLEET_PANEL_COUNT = 8;
 
+    public static function singlePanelAllowed(int $panelId, array $config): bool
+    {
+        $settings = $config['routing_single_editor'] ?? [];
+        return ($settings['enabled'] ?? false) === true
+            && in_array($panelId, $settings['panel_ids'] ?? [], true);
+    }
+
     public static function assertPersistAllowed(): void
     {
         if (!self::PERSIST_ENABLED) {
