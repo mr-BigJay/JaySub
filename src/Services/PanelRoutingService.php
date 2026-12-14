@@ -78,7 +78,7 @@ final class PanelRoutingService
         $split = XrayRoutingRules::splitProtectedRules($parsed['rules']);
         $summaries = [];
         $prio = 1;
-        foreach (array_merge($split['protected'], $split['editable']) as $rule) {
+        foreach ($parsed['rules'] as $rule) {
             $summaries[] = XrayRoutingRules::summarizeRule($rule, $prio++);
         }
 
