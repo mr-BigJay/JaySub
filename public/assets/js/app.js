@@ -829,6 +829,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const exactAllowedSelection = (ids) => {
       const selected = sortedIds(ids);
       const allowed = sortedIds(allowedPanelIds);
+      if(saveMode==='selected')return selected.length>0 && new Set(selected).size===selected.length && selected.every(id=>allowed.includes(id));
       return allowed.length > 0 && selected.length === allowed.length
         && selected.every((id, index) => id === allowed[index]);
     };
@@ -908,7 +909,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cb.type = 'checkbox';
         cb.className = 'routing-panel-cb';
         cb.checked = !!p._checked;
-        cb.disabled = persistEnabled && !allowedPanelIds.includes(Number(p.id));
+        cb.disabled = createBusy || (persistEnabled && !allowedPanelIds.includes(Number(p.id)));
         label.appendChild(cb);
         const meta = document.createElement('div');
         meta.className = 'routing-panel-meta';
@@ -925,6 +926,7 @@ document.addEventListener('DOMContentLoaded', () => {
         meta.addEventListener('click', () => loadOutbounds(p.id));
         cb.addEventListener('click', (ev) => ev.stopPropagation());
         cb.addEventListener('change', () => {
+          if(createBusy){cb.checked=!!p._checked;return;}
           p._checked = cb.checked;
           row.classList.toggle('is-selected',cb.checked);
           if (selectAllEl) {
@@ -988,6 +990,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     byId('outbound-add-btn')?.addEventListener('click', () => modal()?.open());
     selectAllEl?.addEventListener('change', () => {
+      if(createBusy)return;
       panels.forEach((p) => {
         p._checked = !!selectAllEl.checked
           && (!persistEnabled || allowedPanelIds.includes(Number(p.id)));
@@ -1012,12 +1015,14 @@ document.addEventListener('DOMContentLoaded', () => {
       }
 
       createBusy = true;
+      renderPanelList();
+      if(selectAllEl)selectAllEl.disabled=true;
       modal()?.setState({ busy: true, kind: 'info', message: 'در حال بررسی همه پنل‌های انتخاب‌شده…', rows: [] });
       const payload = { outbound_json: raw, panel_ids: ids };
       try {
         const preview = await postJson('/admin/outbounds/api/bulk/preview-json', payload);
         const rows = Array.isArray(preview.panels) ? preview.panels : [];
-        if (rows.length !== ids.length) {
+        if (rows.length !== ids.length || sortedIds(rows.map(r=>r.panel_id)).join(',')!==sortedIds(ids).join(',')) {
           modal()?.setState({ kind: 'error', message: 'پاسخ پیش‌نمایش برای همه پنل‌ها کامل نیست؛ هیچ تغییری اعمال نشد.', rows });
           return;
         }
@@ -1082,6 +1087,8 @@ document.addEventListener('DOMContentLoaded', () => {
         });
       } finally {
         createBusy = false;
+        if(selectAllEl)selectAllEl.disabled=false;
+        renderPanelList();
         modal()?.setState({ busy: false });
       }
     });
@@ -1113,6 +1120,8 @@ document.addEventListener('DOMContentLoaded', () => {
         if (hint && saveMode === 'canary') {
           const canaryTarget = allowedPanelIds[0] || candidate;
           hint.textContent = 'حالت Canary: ذخیره فقط روی پنل آزمایشی #' + canaryTarget + ' مجاز است.';
+        } else if (hint && saveMode === 'selected') {
+          hint.textContent = 'ساخت گروهی فعال است: فقط پنل‌های تیک‌خورده و مجاز تغییر می‌کنند. پیشوند JaySub- خودکار است.';
         } else if (hint && saveMode === 'fleet') {
           hint.textContent = 'حالت Fleet: ذخیره فقط روی همان ۸ پنل مجاز انجام می‌شود؛ پیش از هر تغییر، پیش‌نمایش همه پنل‌ها بررسی می‌شود.';
         } else if (hint) {
