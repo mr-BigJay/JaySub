@@ -35,4 +35,16 @@ return [
         /** PHP CLI for migration/cron (not php-fpm). Example: /usr/bin/php8.3 */
         'php_cli' => '/usr/bin/php8.3',
     ],
+    // Keep writes disabled until the exact eight production panel IDs are reviewed.
+    'outbound_persistence' => [
+        'mode' => 'disabled', // disabled | canary | fleet
+        'nonproduction_confirmed' => false,
+        'production_confirmed' => false,
+        'panel_ids' => [], // Fleet mode requires exactly 8 unique panel IDs.
+    ],
+    'routing_persistence' => [
+        'mode' => 'disabled', // disabled | fleet
+        'production_confirmed' => false,
+        'panel_ids' => [], // Routing priority swap requires exactly 8 unique panel IDs.
+    ],
 ];

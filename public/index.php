@@ -1723,9 +1723,10 @@ if ($uri === '/admin/outbounds/api/panels' && $method === 'GET') {
     Response::json([
         'ok' => true,
         'panels' => PanelRoutingService::listPanelsSummary($config),
-        'persist_enabled' => \App\Services\OutboundSaveGuard::canaryPanelId($config) !== null,
-        'save_mode' => \App\Services\OutboundSaveGuard::canaryPanelId($config) !== null ? 'canary' : 'disabled',
+        'persist_enabled' => \App\Services\OutboundSaveGuard::isEnabled($config),
+        'save_mode' => \App\Services\OutboundSaveGuard::mode($config),
         'canary_panel_id' => \App\Services\OutboundSaveGuard::canaryPanelId($config),
+        'allowed_panel_ids' => \App\Services\OutboundSaveGuard::allowedPanelIds($config),
     ]);
 }
 
