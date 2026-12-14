@@ -104,6 +104,8 @@ final class PanelRoutingService
             'protected_count' => count($split['protected']),
             'edit_enabled' => $connectionOk && ($parsed['xraySettingPersistable'] ?? false) && RoutingSaveGuard::singlePanelAllowed($panelId, $config),
             'revision' => hash('sha256', (string) ($parsed['xraySettingRaw'] ?? '')),
+            'shared_edit_enabled' => ($config['routing_selected_editor']['enabled'] ?? false) === true,
+
 
         ];
     }
@@ -234,6 +236,126 @@ final class PanelRoutingService
         } catch (\Throwable $e) {
             return ['ok'=>false,'error'=>$e->getMessage()];
         }
+    }
+
+    /** Compare complete typed rules in their original order, ignoring object key order only. */
+    public static function orderedRulesMatch(string $a, string $b): bool
+    {
+        $left = XraySettingJson::decodeRoot($a)->routing->rules ?? null;
+        $right = XraySettingJson::decodeRoot($b)->routing->rules ?? null;
+        if (!is_array($left) || !is_array($right)) return false;
+        // Canonicalize keys but keep list order and JSON object/array types.
+        $normalize = static function (mixed $v) use (&$normalize): mixed {
+            if (is_object($v)) {
+                $fields = get_object_vars($v);
+                ksort($fields);
+                return (object) array_map($normalize, $fields);
+            }
+            return is_array($v) ? array_map($normalize, $v) : $v;
+        };
+        return json_encode($normalize($left), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)
+            === json_encode($normalize($right), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+    }
+
+    /** One draft, explicitly selected panel IDs, full preflight and compensating rollback. */
+    public static function saveSelectedDraft(array $targets, array $draft, Encryption $encryption, array $config, ?int $adminId): array
+    {
+        if (($config['routing_selected_editor']['enabled'] ?? false) !== true || !array_is_list($targets) || count($targets)<2 || count($targets)>8) {
+            return ['ok'=>false,'error'=>'مجوز ویرایش گروهی یا تعداد پنل‌ها نامعتبر است'];
+        }
+        $items=[]; $seen=[]; $baseline=null; $results=[];
+        try {
+            foreach ($targets as $target) {
+                $id=$target['id'] ?? null; $revision=$target['revision'] ?? null;
+                if (!is_int($id) || isset($seen[$id]) || !is_string($revision) || !RoutingSaveGuard::singlePanelAllowed($id,$config)) {
+                    throw new \RuntimeException('شناسه تکراری یا پنل خارج از فهرست مجاز');
+                }
+                $seen[$id]=true;
+                $panel=PanelService::findById($id);
+                if (!$panel) throw new \RuntimeException("پنل {$id} یافت نشد");
+                $client=self::clientForPanel($panel,$encryption);
+                $health=$client->getServerStatus();
+                if (!($health['ok'] ?? false)) throw new \RuntimeException("اتصال پنل {$id} ناموفق");
+                $response=$client->fetchXrayTemplate();
+                if (!($response['ok'] ?? false)) throw new \RuntimeException("خواندن پنل {$id} ناموفق");
+                $parsed=self::parseXrayFetch($response);
+                $raw=(string)($parsed['xraySettingRaw'] ?? '');
+                if (!($parsed['xraySettingPersistable'] ?? false) || $raw==='' || !hash_equals(hash('sha256',$raw),$revision)) {
+                    throw new \RuntimeException("پنل {$id} تغییر کرده یا قابل ذخیره نیست؛ بروزرسانی کنید");
+                }
+                if ($baseline!==null && !self::orderedRulesMatch($baseline,$raw)) throw new \RuntimeException("ترتیب یا محتوای قوانین پنل {$id} متفاوت است");
+                $baseline ??= $raw;
+                $next=self::buildDraftConfig($raw,$draft);
+                $validation=XrayRoutingRules::validateRulesForConfig(
+                    XraySettingJson::configArrayForValidation(XraySettingJson::decodeRoot($raw)),
+                    XraySettingJson::rulesFromRoot(XraySettingJson::decodeRoot($next)),
+                    $parsed['inboundTags'] ?? [],
+                    XraySettingJson::rulesFromRoot(XraySettingJson::decodeRoot($raw))
+                );
+                if ($validation) throw new \RuntimeException("پنل {$id}: ".implode('؛ ',$validation));
+                $items[]=['id'=>$id,'name'=>$panel['name'],'client'=>$client,'raw'=>$raw,'next'=>$next,'url'=>$parsed['outboundTestUrl'] ?? null];
+            }
+            // All panels must have a backup before the first write.
+            foreach ($items as &$item) {
+                $item['backup']=RoutingBackupService::backupPanelSettings($item['id'],$item['raw'],$config);
+            }
+            unset($item);
+            foreach ($items as $item) {
+                $current=RoutingSaveWorkflow::fetchPersistableRaw($item['client']);
+                if ($current!==$item['raw']) throw new \RuntimeException("پنل {$item['id']} در حین آماده‌سازی تغییر کرد");
+            }
+        } catch (\Throwable $e) {
+            return ['ok'=>false,'error'=>$e->getMessage(),'results'=>[]];
+        }
+        $committed=[]; $failure=null; $critical=false;
+        foreach ($items as $item) {
+            $writeAttempted=false;
+            try {
+                if (RoutingSaveWorkflow::fetchPersistableRaw($item['client'])!==$item['raw']) {
+                    $save=['ok'=>false,'error'=>'تنظیمات بعد از پیش‌بررسی تغییر کرد'];
+                } else {
+                    $writeAttempted=true;
+                    $save=RoutingSaveWorkflow::persistAfterBackup($item['client'],$item['raw'],$item['next'],$item['url'],$item['backup'],$item['id'],$adminId);
+                }
+            } catch (\Throwable $e) {
+                // A thrown write can have an unknown outcome: inspect/restore this panel too.
+                try {
+                    if (!$writeAttempted) {
+                        $save=['ok'=>false,'error'=>$e->getMessage()];
+                    } else {
+                        $current=RoutingSaveWorkflow::fetchPersistableRaw($item['client']);
+                        $unchanged=$current!==null && XraySettingJson::configsStructurallyEqual($item['raw'],$current);
+                        $matches=$current!==null && XraySettingJson::configsStructurallyEqual($item['next'],$current);
+                        $restore=$matches ? RoutingRollbackCoordinator::restoreOriginalAndVerify($item['client'],$item['raw'],$item['url']) : ['ok'=>false];
+                        $healthy=$unchanged && (XrayHealthVerifier::verify($item['client'])['ok'] ?? false);
+                        $save=['ok'=>false,'error'=>$e->getMessage(),'rolled_back'=>!empty($restore['ok']),'critical'=>!$healthy && empty($restore['ok'])];
+                    }
+                } catch (\Throwable $ignored) {
+                    $save=['ok'=>false,'error'=>$e->getMessage(),'critical'=>true];
+                }
+            }
+            $results[$item['id']]=['panel_id'=>$item['id'],'panel_name'=>$item['name'],'status'=>($save['ok'] ?? false)?'success':(!empty($save['critical'])?'critical':(!empty($save['rolled_back'])?'rolled_back':'failed')),'message'=>$save['msg'] ?? $save['error'] ?? ''];
+            if (!($save['ok'] ?? false)) {
+                $failure=$item['id'];$critical=!empty($save['critical']);break;
+            }
+            if ($item['next']!==$item['raw']) $committed[]=$item;
+        }
+        if ($failure!==null) {
+            foreach (array_reverse($committed) as $item) {
+                try {
+                    // Do not overwrite an unrelated third-party edit during rollback.
+                    $current=RoutingSaveWorkflow::fetchPersistableRaw($item['client']);
+                    $restored=$current!==null && XraySettingJson::configsStructurallyEqual($item['next'],$current)
+                        && (RoutingRollbackCoordinator::restoreOriginalAndVerify($item['client'],$item['raw'],$item['url'])['ok'] ?? false);
+                } catch (\Throwable $e) { $restored=false; }
+                $critical=$critical || !$restored;
+                $results[$item['id']]['status']=$restored?'rolled_back':'critical';
+                $results[$item['id']]['message']=$restored?'بازگردانی تأیید شد':'بازگردانی تأیید نشد؛ بک‌آپ را بررسی کنید';
+            }
+            foreach ($items as $item) if (!isset($results[$item['id']])) $results[$item['id']]=['panel_id'=>$item['id'],'panel_name'=>$item['name'],'status'=>'not_started','message'=>'عملیات شروع نشد'];
+            return ['ok'=>false,'error'=>$critical?'هشدار بحرانی: بازگردانی کامل تأیید نشد':'ذخیره گروهی متوقف شد؛ نتایج را بررسی کنید','critical'=>$critical,'results'=>array_values($results)];
+        }
+        return ['ok'=>true,'msg'=>'قوانین پنل‌های انتخاب‌شده ذخیره شد','results'=>array_values($results)];
     }
 
     /** Preserve original JSON nodes exactly, including nested empty objects. */

@@ -1645,6 +1645,16 @@ if (preg_match('#^/admin/routing/api/panel/(\d+)/rules/save$#', $uri, $m) && $me
     Response::json($result, ($result['ok'] ?? false) ? 200 : 409);
 }
 
+if ($uri === '/admin/routing/api/selected/rules/save' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    if (!is_array($payload['draft'] ?? null) || !is_array($payload['targets'] ?? null)) {
+        Response::json(['ok'=>false,'error'=>'درخواست نامعتبر'],400);
+    }
+    $result = PanelRoutingService::saveSelectedDraft($payload['targets'], $payload['draft'], app_encryption($config), $config, AuthService::adminId());
+    Response::json($result, ($result['ok'] ?? false) ? 200 : 409);
+}
+
 if ($uri === '/admin/routing/api/bulk/swap-5-6/preview' && $method === 'POST') {
     requireAdmin();
     $payload = requireCsrfJson();

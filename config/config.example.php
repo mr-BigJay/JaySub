@@ -49,4 +49,6 @@ return [
     ],
     // Independent single-panel routing editor; disabled until explicitly configured.
     'routing_single_editor' => ['enabled' => false, 'panel_ids' => []],
+    // Shared editor requires explicit opt-in and the above panel allowlist.
+    'routing_selected_editor' => ['enabled' => false],
 ];

@@ -89,4 +89,16 @@ final class RoutingSaveGuardTest extends TestCase
         $this->expectException(\InvalidArgumentException::class);
         \App\Services\PanelRoutingService::buildDraftConfig($this->draftFixture(),$draft);
     }
+
+    public function testSharedEditorComparesTypedRulesInActualOrder(): void
+    {
+        $a='{"routing":{"rules":[{"type":"field","outboundTag":"A","attrs":{}},{"type":"field","outboundTag":"B"}]},"outbounds":[]}';
+        $b='{"routing":{"rules":[{"attrs":{},"outboundTag":"A","type":"field"},{"outboundTag":"B","type":"field"}]},"outbounds":[{"tag":"B"}]}';
+        self::assertTrue(\App\Services\PanelRoutingService::orderedRulesMatch($a,$b));
+        self::assertFalse(\App\Services\PanelRoutingService::orderedRulesMatch($a,str_replace('{}','[]',$b)));
+        self::assertFalse(\App\Services\PanelRoutingService::orderedRulesMatch($a,str_replace('"A"','"C"',$b)));
+        $root=json_decode($b);
+        $root->routing->rules=array_reverse($root->routing->rules);
+        self::assertFalse(\App\Services\PanelRoutingService::orderedRulesMatch($a,json_encode($root)));
+    }
 }
