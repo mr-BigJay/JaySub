@@ -14,6 +14,7 @@ const runOutboundBlock = new Function('document', 'window', 'fetch', script.slic
 function fakeElement() {
   return {
     children: [],
+    classList: { toggle() {} },
     listeners: {},
     textContent: '',
     value: '',
@@ -166,4 +167,22 @@ test('Canary select-all remains constrained to its approved target', async () =>
   const apply = ctx.calls.find((c) => c.url.endsWith('/apply-json'));
   assert.ok(apply);
   assert.deepEqual(JSON.parse(apply.init.body).panel_ids, [1]);
+});
+
+test('Selected mode sends only checked panels to preview and apply', async () => {
+  const ctx=await setup({persist:true,saveMode:'selected',allowedIds:[1,2]});
+  const cb=ctx.elements['outbound-panel-list'].children[0].children[0].children[0];
+  cb.checked=false;cb.listeners.change();
+  await ctx.create();
+  const posts=ctx.calls.filter(c=>c.init.method==='POST');
+  assert.deepEqual(posts.map(p=>JSON.parse(p.init.body).panel_ids),[[2],[2]]);
+});
+test('Selected mode leaves unchecked conflicting panels untouched', async () => {
+  const ctx=await setup({persist:true,saveMode:'selected',allowedIds:[1,2],preview:[
+    {panel_id:1,status:'tag_conflict'},{panel_id:2,status:'ready'}
+  ]});
+  const cb=ctx.elements['outbound-panel-list'].children[0].children[0].children[0];
+  cb.checked=false;cb.listeners.change();
+  await ctx.create();
+  assert.ok(ctx.calls.some(c=>c.url.endsWith('/apply-json')&&JSON.parse(c.init.body).panel_ids.join(',')==='2'));
 });
