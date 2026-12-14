@@ -74,6 +74,8 @@ final class PanelOutboundService
         array $config,
         ?int $adminId = null,
         bool $fleetAuthorized = false,
+        ?string $expectedOriginalRaw = null,
+        ?string $preparedBackupFile = null,
     ): array {
         if ($fleetAuthorized) {
             if (!OutboundSaveGuard::isPanelAllowed($panelId, $config)) {
@@ -104,6 +106,10 @@ final class PanelOutboundService
         if ($snapshot === null) {
             return ['ok' => false, 'error' => 'خواندن xraySetting ناموفق'];
         }
+        if ($expectedOriginalRaw !== null
+            && !XraySettingJson::configsStructurallyEqual($expectedOriginalRaw, $snapshot['raw'])) {
+            return ['ok' => false, 'error' => 'تنظیمات پنل پس از پیش‌بررسی تغییر کرده؛ عملیات گروهی متوقف شد'];
+        }
 
         $tag = OutboundJsonTree::tag($outbound);
         $conflict = self::classifyTagOnConfig(
@@ -125,7 +131,15 @@ final class PanelOutboundService
         }
 
         try {
-            $backupFile = OutboundBackupService::backupPanelSettings($panelId, $snapshot['raw'], $config);
+            if ($preparedBackupFile !== null) {
+                $backupPath = OutboundBackupService::directory($config) . '/' . $panelId . '/' . $preparedBackupFile;
+                if (!is_file($backupPath)) {
+                    return ['ok' => false, 'error' => 'بک‌آپ آماده‌شده برای پنل پیدا نشد'];
+                }
+                $backupFile = $preparedBackupFile;
+            } else {
+                $backupFile = OutboundBackupService::backupPanelSettings($panelId, $snapshot['raw'], $config);
+            }
             $newRaw = XraySettingOutboundJson::appendOutbound($snapshot['raw'], $outbound);
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => $e->getMessage()];
