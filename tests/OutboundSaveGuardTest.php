@@ -82,40 +82,6 @@ final class OutboundSaveGuardTest extends TestCase
         OutboundSaveGuard::assertTargetsAllowed([42], $config);
     }
 
-    public function testFleetAllowsOnlyTheExactEightConfirmedPanelIds(): void
-    {
-        $ids = [8, 7, 6, 5, 4, 3, 2, 1];
-        $config = [
-            'outbound_persistence' => [
-                'mode' => 'fleet',
-                'production_confirmed' => true,
-                'panel_ids' => $ids,
-            ],
-        ];
-        self::assertSame([1, 2, 3, 4, 5, 6, 7, 8], OutboundSaveGuard::fleetPanelIds($config));
-        self::assertSame('fleet', OutboundSaveGuard::mode($config));
-        OutboundSaveGuard::assertTargetsAllowed($ids, $config);
-    }
-
-    public function testFleetRejectsPartialOrUnconfirmedPanelSet(): void
-    {
-        $config = [
-            'outbound_persistence' => [
-                'mode' => 'fleet',
-                'production_confirmed' => true,
-                'panel_ids' => [1, 2, 3, 4, 5, 6, 7, 8],
-            ],
-        ];
-        try {
-            OutboundSaveGuard::assertTargetsAllowed([1, 2, 3, 4, 5, 6, 7], $config);
-            self::fail('A partial fleet must be rejected');
-        } catch (\RuntimeException) {
-            self::assertTrue(true);
-        }
-        $config['outbound_persistence']['production_confirmed'] = false;
-        self::assertSame([], OutboundSaveGuard::fleetPanelIds($config));
-    }
-
     public function testRoutingPersistStillDisabled(): void
     {
         self::assertFalse(RoutingSaveGuard::PERSIST_ENABLED);

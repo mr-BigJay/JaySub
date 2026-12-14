@@ -35,4 +35,15 @@ return [
         /** PHP CLI for migration/cron (not php-fpm). Example: /usr/bin/php8.3 */
         'php_cli' => '/usr/bin/php8.3',
     ],
+    // Writes stay disabled until an exact, reviewed panel allowlist is configured.
+    'outbound_persistence' => [
+        'mode' => 'disabled', // disabled | canary | fleet
+        'production_confirmed' => false,
+        'panel_ids' => [], // Fleet mode requires exactly 8 unique JaySub panel IDs.
+    ],
+    'routing_persistence' => [
+        'mode' => 'disabled', // disabled | fleet
+        'production_confirmed' => false,
+        'panel_ids' => [], // Fleet swap requires exactly 8 unique JaySub panel IDs.
+    ],
 ];

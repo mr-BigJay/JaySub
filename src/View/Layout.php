@@ -1804,16 +1804,14 @@ HTML;
     public static function adminOutboundsPage(string $csrfToken): string
     {
         $csrf = htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8');
-        $persistHint = OutboundSaveGuard::PERSIST_ENABLED
-            ? 'ذخیره در پنل‌های 3x-ui فعال است.'
-            : 'حالت آزمایشی: مشاهده و پیش‌نمایش فعال است، ذخیره واقعی تا تأیید ایمنی قفل است.';
+        $persistHint = 'Tag تمام Outboundهای ساخته‌شده از JaySub با پیشوند JaySub- ذخیره می‌شود؛ مجوز نوشتن بر اساس whitelist سرور کنترل می‌شود.';
 
         return <<<HTML
 <div class="outbound-page" dir="rtl" data-csrf="{$csrf}">
   <div class="outbound-page-toolbar">
     <div>
       <h2 class="outbound-page-title">مدیریت اوتباند پنل‌های 3x-ui</h2>
-      <p class="muted">ایجاد یک Outbound و ارسال آن به همه یا پنل‌های انتخاب‌شده، با پیش‌نمایش مستقل هر پنل</p>
+      <p class="muted">ایجاد Outbound با پیشوند خودکار JaySub- و ارسال به پنل‌های مجاز پس از پیش‌نمایش مستقل</p>
     </div>
     <button type="button" class="btn btn-primary outbound-create-trigger" id="outbound-add-btn">＋ Outbounds</button>
   </div>
