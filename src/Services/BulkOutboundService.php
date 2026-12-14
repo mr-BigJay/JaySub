@@ -172,7 +172,7 @@ final class BulkOutboundService
 
             $panel = PanelService::findById($pid);
             if ($panel === null) {
-                $rowsById[$pid] = $row + ['status' => 'invalid', 'message' => 'پنل یافت نشد', 'ok' => false];
+                $rowsById[$pid] = array_merge($row, ['status' => 'invalid', 'message' => 'پنل یافت نشد', 'ok' => false]);
                 $preflightFailed = true;
                 continue;
             }
@@ -199,11 +199,11 @@ final class BulkOutboundService
                     $snapshot['subscriptionOutboundTags'],
                 );
                 if ($class === 'exists') {
-                    $rowsById[$pid] = $row + [
+                    $rowsById[$pid] = array_merge($row, [
                         'status' => 'already_exists',
                         'message' => 'Outbound با همین Tag و تنظیمات از قبل وجود دارد',
                         'ok' => true,
-                    ];
+                    ]);
                     continue;
                 }
                 if ($class !== 'ready') {
@@ -240,9 +240,10 @@ final class BulkOutboundService
 
         if ($preflightFailed) {
             foreach ($ids as $pid) {
-                if (!isset($rowsById[$pid])) {
+                if (($rowsById[$pid]['status'] ?? '') === 'ready' || !isset($rowsById[$pid])) {
                     $rowsById[$pid] = [
                         'panel_id' => $pid,
+                        'panel_name' => $rowsById[$pid]['panel_name'] ?? '',
                         'status' => 'not_started',
                         'message' => 'به‌دلیل خطای پیش‌بررسی در پنل دیگر، هیچ تغییری اعمال نشد',
                         'ok' => false,
@@ -274,9 +275,10 @@ final class BulkOutboundService
                     'ok' => false,
                 ];
                 foreach ($ids as $otherId) {
-                    if (!isset($rowsById[$otherId])) {
+                    if ($otherId !== $pid && ($rowsById[$otherId]['status'] ?? '') !== 'already_exists') {
                         $rowsById[$otherId] = [
                             'panel_id' => $otherId,
+                            'panel_name' => $rowsById[$otherId]['panel_name'] ?? '',
                             'status' => 'not_started',
                             'message' => 'به‌دلیل خطای بک‌آپ، عملیات نوشتن شروع نشد',
                             'ok' => false,
