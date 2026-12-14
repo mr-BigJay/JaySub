@@ -49,4 +49,4 @@ The operation is a coordinated best-effort transaction with compensating rollbac
 
 ## Disable writes
 
-Set the relevant section's `mode` to `disabled` or set `production_confirmed` to `false`. The global `PERSIST_ENABLED` kill switches remain `false`; they are not intended to be flipped to enable writes.
+Set the relevant section's `mode` to `disabled` or set `production_confirmed` to `false`. Generic routing CRUD remains locked by `RoutingSaveGuard::PERSIST_ENABLED`; the dedicated 5/6 swap and Outbound fleet writes are authorized only by their separate exact-eight-panel config gates.
