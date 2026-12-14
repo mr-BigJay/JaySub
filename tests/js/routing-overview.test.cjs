@@ -12,7 +12,7 @@ class El {
   addEventListener(name,fn){this.handlers[name]=fn;}
   querySelectorAll(tag){return this.children.flatMap(c=>[...(c.tag===tag?[c]:[]),...c.querySelectorAll(tag)]);}
 }
-function start(fail=false){
+function start(fail=false, edit=false){
   const els=new Map(), page=new El(), requests=[];
   const get=id=>{if(!els.has(id))els.set(id,new El());return els.get(id);};
   const document={querySelector:()=>page,getElementById:get,createElement:tag=>new El(tag)};
@@ -21,12 +21,14 @@ function start(fail=false){
     1:[rule({type:'field',outboundTag:'api'}),rule({type:'field',outboundTag:'one'})],
     2:[rule({outboundTag:'api',type:'field'}),rule({type:'field',outboundTag:'two'})],
   };
+  if(edit)data[1]=Array.from({length:6},(_,i)=>rule({type:'field',outboundTag:'target'+i}));
   vm.runInNewContext(block,{document,fetch:async(url,opts)=>{
-    requests.push({url,method:opts.method||'GET'});
+    requests.push({url,method:opts.method||'GET',body:opts.body});
+    if(url.endsWith('/rules/save'))return {ok:true,json:async()=>({ok:true,msg:'saved'})};
     if(url.endsWith('/panels'))return {ok:true,json:async()=>({ok:true,panels:[{id:1,name:'A'},{id:2,name:'B'}]})};
     const id=Number(url.split('/').at(-2));
-    return {ok:!(fail&&id===2),json:async()=>fail&&id===2?{ok:false,error:'offline'}:{ok:true,rules:data[id]}};
-  },window:{confirm:()=>false}});
+    return {ok:!(fail&&id===2),json:async()=>fail&&id===2?{ok:false,error:'offline'}:{ok:true,rules:data[id],edit_enabled:edit,revision:'rev'}};
+  },window:{confirm:()=>edit}});
   return {get,requests};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
@@ -54,4 +56,24 @@ test('failed reads are shown and never counted as identical',async()=>{
   assert.match(get('rm-errors').children[0].textContent,/offline/);
   assert.equal(get('rm-rules').children[0].children[0].children[2].textContent,'اطلاعات ناقص');
   assert.equal(get('routing-swap-5-6-apply').disabled,true);
+});
+
+test('single-panel editor reorders only unlocked rules and saves an explicit draft',async()=>{
+  const {get,requests}=start(false,true);await settle();
+  const check=get('routing-panel-list').children[1].children[0];
+  check.checked=false;check.handlers.change();await settle();
+  let cards=get('rm-rules').children;
+  assert.equal(cards.length,6);
+  assert.equal(cards[3].children[0].children[2].textContent,'🔒 ثابت');
+  assert.equal(get('rm-save').disabled,true);
+  assert.equal(cards[4].children[0].children[3].disabled,true);
+  cards[5].children[0].children[3].handlers.click();
+  cards=get('rm-rules').children;
+  assert.equal(cards[4].children[0].children[1].textContent,'target5');
+  assert.equal(get('rm-save').disabled,false);
+  await get('rm-save').handlers.click();
+  const req=requests.find(r=>r.method==='POST');
+  assert.ok(req);
+  assert.deepEqual(JSON.parse(req.body).draft.map(r=>r.index),[0,1,2,3,5,4]);
+  assert.equal(JSON.parse(req.body).revision,'rev');
 });
