@@ -2766,3 +2766,73 @@ body.modal-open { overflow: hidden; }
 .outbound-status-success, .outbound-status-already_exists { color: var(--success); }
 .outbound-status-failed, .outbound-status-critical,
 .outbound-status-tag_conflict { color: var(--danger); }
+
+
+/* Routing manager — scoped; shared dashboard and outbound styles unchanged. */
+.routing-modern { display:grid; gap:16px; width:100%; min-width:0; max-width:1100px; margin-inline:auto; }
+.routing-modern [hidden] { display:none !important; }
+.routing-modern .rm-hero {display:flex; align-items:center; justify-content:space-between; gap:16px; padding:22px; border:1px solid var(--border); border-radius:20px; background:linear-gradient(125deg,var(--surface),var(--accent-soft));}
+.routing-modern h2,.routing-modern h3,.routing-modern p {margin:0;}
+.routing-modern h2 {font-size:1.35rem; margin-block:5px;}
+.routing-modern h3 {font-size:1.02rem; margin-bottom:4px;}
+.routing-modern .rm-eyebrow {color:var(--accent-hover); font-size:.72rem; letter-spacing:.12em; direction:ltr; display:inline-block;}
+.routing-modern .rm-stats {display:grid; grid-template-columns:repeat(3,minmax(0,1fr)); gap:10px;}
+.routing-modern .rm-stats>div {display:grid; gap:5px; background:var(--surface); padding:14px; border:1px solid var(--border); border-radius:14px;}
+.routing-modern .rm-stats span {font-size:.77rem; color:var(--muted);}
+.routing-modern .rm-stats strong {font-size:1.55rem; font-variant-numeric:tabular-nums;}
+.routing-modern .rm-section {margin:0; box-shadow:none; border-radius:18px; padding:18px; min-width:0;}
+.routing-modern .rm-section-head {display:flex; justify-content:space-between; align-items:flex-start; gap:12px; margin-bottom:16px;}
+.routing-modern .rm-section-head>div {min-width:0;}
+.routing-modern .rm-select-all {display:flex; align-items:center; gap:7px; white-space:nowrap; min-height:44px; cursor:pointer; font-size:.84rem;}
+.routing-modern input[type=checkbox] {width:19px;height:19px;accent-color:var(--accent);flex:none;}
+.routing-modern .rm-panel-grid {display:grid; grid-template-columns:repeat(auto-fit,minmax(145px,1fr)); gap:8px;}
+.routing-modern .rm-panel {display:flex; align-items:flex-start; gap:9px; padding:12px; border:1px solid var(--border); border-radius:12px; background:var(--bg-elevated); min-width:0; cursor:pointer;}
+.routing-modern .rm-panel.is-selected {border-color:var(--accent); background:var(--accent-soft);}
+.routing-modern .rm-panel-info {display:grid; gap:3px; min-width:0; overflow-wrap:anywhere;}
+.routing-modern .rm-panel-info strong {font-size:.9rem;}
+.routing-modern .rm-panel-info small {font-size:.72rem;}
+.routing-modern .rm-connection {font-size:.72rem; color:var(--muted);}
+.routing-modern .rm-connection::before {content:""; display:inline-block; width:7px;height:7px;border-radius:50%;background:currentColor;margin-inline-end:5px;}
+.routing-modern .rm-connection.is-online {color:var(--success);}
+.routing-modern .rm-rules {display:grid;gap:8px;}
+.routing-modern .rm-rule {border:1px solid var(--border);border-radius:13px;background:var(--bg-elevated);overflow:hidden;min-width:0;}
+.routing-modern .rm-rule.rm-focus {border-color:var(--accent);background:var(--accent-soft);}
+.routing-modern .rm-rule-head {display:flex;align-items:center;gap:8px;padding:10px 12px;flex-wrap:wrap;}
+.routing-modern .rm-rule-head strong {font-size:.84rem;flex:1;}
+.routing-modern .rm-priority {display:grid;place-items:center;min-width:30px;height:30px;border-radius:9px;background:var(--surface-2);font-weight:700;font-variant-numeric:tabular-nums;}
+.routing-modern .rm-focus .rm-priority {background:var(--accent);color:white;}
+.routing-modern .rm-pill,.routing-modern .rm-count {font-size:.72rem;white-space:nowrap;color:var(--muted);background:var(--surface-2);padding:4px 8px;border-radius:20px;}
+.routing-modern .rm-lock {font-size:.8rem;}
+.routing-modern .rm-variant {border-top:1px solid var(--border);}
+.routing-modern .rm-variant-summary {display:flex;align-items:center;gap:10px;padding:10px 12px;cursor:pointer;min-height:44px;list-style:none;}
+.routing-modern .rm-variant-summary::-webkit-details-marker {display:none;}
+.routing-modern .rm-variant-summary::after {content:"⌄";color:var(--muted);font-size:1.1rem;}
+.routing-modern details[open]>.rm-variant-summary::after {content:"⌃";}
+.routing-modern .rm-target {flex:1;min-width:0;overflow-wrap:anywhere;unicode-bidi:plaintext;font-size:.88rem;}
+.routing-modern .rm-detail {padding:8px 12px 14px;display:grid;gap:10px;}
+.routing-modern .rm-fields {margin:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,180px),1fr));gap:7px;}
+.routing-modern .rm-fields>div {padding:8px;background:var(--surface);border-radius:8px;min-width:0;}
+.routing-modern .rm-fields dt {font-size:.72rem;color:var(--muted);direction:ltr;text-align:start;}
+.routing-modern .rm-fields dd {margin:3px 0 0;direction:ltr;text-align:start;overflow-wrap:anywhere;white-space:pre-wrap;font-size:.78rem;}
+.routing-modern .rm-error {color:var(--warning);overflow-wrap:anywhere;font-size:.8rem;margin-block:5px;}
+.routing-modern .rm-actions {display:flex;gap:8px;margin-top:14px;flex-wrap:wrap;}
+.routing-modern .rm-actions .btn {min-height:44px;flex:1;}
+.routing-modern .btn:disabled {opacity:.45;cursor:not-allowed;filter:none;}
+.routing-modern .rm-results {display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,245px),1fr));gap:8px;margin-top:12px;}
+.routing-modern .rm-result {display:grid;gap:5px;padding:12px;background:var(--bg-elevated);border-radius:10px;overflow-wrap:anywhere;}
+.routing-modern .rm-result-route {font-size:.77rem;color:var(--accent-hover);unicode-bidi:plaintext;}
+.routing-modern .rm-footnote {margin-top:10px;font-size:.75rem;}
+.routing-modern :focus-visible {outline:2px solid var(--accent-hover);outline-offset:3px;}
+@media(max-width:600px){
+  .routing-modern {gap:10px;}
+  .routing-modern .rm-hero {padding:14px;gap:8px;}
+  .routing-modern h2 {font-size:1.12rem;}
+  .routing-modern .rm-hero .btn {padding:8px;min-height:44px;white-space:nowrap;font-size:.78rem;}
+  .routing-modern .rm-section {padding:12px;border-radius:14px;}
+  .routing-modern .rm-stats>div {padding:10px;}
+  .routing-modern .rm-stats strong {font-size:1.2rem;}
+  .routing-modern .rm-panel-grid {grid-template-columns:repeat(2,minmax(0,1fr));}
+  .routing-modern .rm-panel {padding:9px;min-height:66px;}
+  .routing-modern .rm-actions .btn {flex-basis:100%;}
+  .routing-modern .rm-section-head {gap:6px;}
+}
