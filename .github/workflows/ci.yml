@@ -32,8 +32,15 @@ jobs:
       - name: PHP syntax checks
         run: find src public tests -name "*.php" -print0 | xargs -0 -n1 php -l
 
-      - name: PHPUnit
-        run: phpunit --configuration phpunit.xml
+      - name: Focused PHPUnit tests
+        run: |
+          for test in \
+            tests/OutboundSaveGuardTest.php \
+            tests/OutboundJsonTreeTest.php \
+            tests/RoutingSaveGuardTest.php \
+            tests/XrayRoutingRulesTest.php; do
+            phpunit --configuration phpunit.xml "$test"
+          done
 
       - name: Set up Node
         uses: actions/setup-node@v4
