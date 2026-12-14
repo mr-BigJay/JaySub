@@ -2836,3 +2836,6 @@ body.modal-open { overflow: hidden; }
   .routing-modern .rm-actions .btn {flex-basis:100%;}
   .routing-modern .rm-section-head {gap:6px;}
 }
+
+/* Allow this dashboard to use more desktop space without widening other pages. */
+.app-container:has(.routing-modern) { max-width: 1160px; }
