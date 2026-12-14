@@ -47,4 +47,6 @@ return [
         'production_confirmed' => false,
         'panel_ids' => [], // Routing priority swap requires exactly 8 unique panel IDs.
     ],
+    // Independent single-panel routing editor; disabled until explicitly configured.
+    'routing_single_editor' => ['enabled' => false, 'panel_ids' => []],
 ];

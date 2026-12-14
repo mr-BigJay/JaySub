@@ -1729,7 +1729,7 @@ HTML;
 <div class="routing-page routing-modern" dir="rtl" data-csrf="{$csrf}">
   <section class="rm-hero">
     <div><span class="rm-eyebrow">JAYSUB / ROUTING</span><h2>مدیریت مسیریابی</h2><p class="muted">قوانین واقعی پنل‌ها را در یک نمای مشترک بررسی کنید.</p></div>
-    <button type="button" class="btn btn-secondary" id="rm-refresh">↻ بروزرسانی</button>
+    <div class="rm-editor-actions"><button type="button" class="btn btn-secondary" id="rm-refresh">↻ بروزرسانی</button><button type="button" class="btn btn-secondary" id="rm-add" disabled>+ Routing Rules</button><button type="button" class="btn btn-primary" id="rm-save" disabled>Save</button></div>
   </section>
   <div class="rm-stats">
     <div><span>پنل‌ها</span><strong id="rm-total">—</strong></div>
@@ -1741,7 +1741,7 @@ HTML;
     <div id="routing-panel-list" class="rm-panel-grid" aria-live="polite">در حال بارگذاری…</div>
   </section>
   <section class="card rm-section">
-    <div class="rm-section-head"><div><h3>قوانین مسیریابی</h3><p id="routing-editor-status" class="muted" aria-live="polite">در حال دریافت اطلاعات…</p></div><span class="rm-pill">نمای تجمیعی</span></div>
+    <div class="rm-section-head"><div><h3>قوانین مسیریابی</h3><p id="routing-editor-status" class="muted" aria-live="polite">در حال دریافت اطلاعات…</p></div><span class="rm-pill" id="rm-view-mode">نمای تجمیعی</span></div>
     <div id="rm-errors" role="status" hidden></div>
     <div id="rm-rules" class="rm-rules" aria-live="polite"></div>
   </section>
@@ -1753,8 +1753,9 @@ HTML;
       <button type="button" class="btn btn-secondary" id="routing-swap-5-6-preview" disabled>پیش‌نمایش تعویض</button>
       <button type="button" class="btn btn-primary" id="routing-swap-5-6-apply" disabled>اعمال روی ۸ پنل</button>
     </div>
-    <p class="muted rm-footnote">ویرایش عمومی قوانین در این نسخه غیرفعال است.</p>
+    <p class="muted rm-footnote">برای ساخت یا ویرایش قانون، یک پنل را انتخاب کنید. قوانین ۱ تا ۴ و API/Metrics قفل هستند.</p>
   </section>
+  <dialog id="rm-rule-dialog" class="rm-dialog" dir="ltr"><form id="rm-rule-form"><div class="rm-dialog-head"><h3 id="rm-dialog-title">+ Routing Rules</h3><button type="button" class="btn btn-ghost" id="rm-dialog-close" aria-label="Close">×</button></div><div class="rm-dialog-body"><div id="rm-basic-fields" class="rm-form-grid"><label>Source IPs<input id="rm-field-source" placeholder="0.0.0.0/8, geoip:ir" autocomplete="off"></label><label>Source port<input id="rm-field-sourcePort" placeholder="53,443,1000-2000" autocomplete="off"></label><label>Network<input id="rm-field-network" placeholder="tcp,udp" autocomplete="off"></label><label>Protocol<input id="rm-field-protocol" placeholder="http,tls,bittorrent" autocomplete="off"></label><label>Attributes (Xray expression)<input id="rm-field-attrs" placeholder="" autocomplete="off"></label><label>IP<input id="rm-field-ip" placeholder="geoip:private" autocomplete="off"></label><label>Domain Name<input id="rm-field-domain" placeholder="google.com, geosite:cn" autocomplete="off"></label><label>User<input id="rm-field-user" placeholder="email address" autocomplete="off"></label><label>Port<input id="rm-field-port" placeholder="53,443" autocomplete="off"></label><label>Inbound tags<input id="rm-field-inboundTag" placeholder="tag1,tag2" autocomplete="off"></label><label>Outbound tag<select id="rm-field-outboundTag"></select></label><label>Balancer tag<select id="rm-field-balancerTag"></select></label></div><details id="rm-advanced"><summary>Advanced JSON (optional)</summary><textarea id="rm-json" rows="9" spellcheck="false" placeholder="JSON object"></textarea><p class="muted">If filled, JSON replaces the basic fields.</p></details><p id="rm-dialog-error" class="rm-error" role="alert"></p></div><div class="rm-dialog-footer"><button type="button" class="btn btn-secondary" id="rm-dialog-cancel">Close</button><button type="submit" class="btn btn-primary" id="rm-dialog-submit">Create</button></div></form></dialog>
 </div>
 HTML;
     }
@@ -1765,10 +1766,10 @@ HTML;
         $persistHint = 'Tag تمام Outboundهای ساخته‌شده از JaySub با پیشوند JaySub- ذخیره می‌شود؛ مجوز نوشتن بر اساس whitelist دقیق پنل‌ها کنترل می‌شود.';
 
         return <<<HTML
-<div class="outbound-page" dir="rtl" data-csrf="{$csrf}">
-  <div class="outbound-page-toolbar">
+<div class="outbound-page outbound-modern" dir="rtl" data-csrf="{$csrf}">
+  <div class="outbound-page-toolbar rm-hero">
     <div>
-      <h2 class="outbound-page-title">مدیریت اوتباند پنل‌های 3x-ui</h2>
+      <span class="rm-eyebrow">JAYSUB / OUTBOUND</span><h2 class="outbound-page-title">مدیریت اوتباند</h2>
       <p class="muted">ایجاد Outbound با پیشوند خودکار JaySub- و ارسال به پنل‌های مجاز پس از پیش‌نمایش مستقل</p>
     </div>
     <button type="button" class="btn btn-primary outbound-create-trigger" id="outbound-add-btn">＋ Outbounds</button>
@@ -1780,11 +1781,11 @@ HTML;
         <h2 class="card-title">پنل‌های مقصد</h2>
         <label class="routing-select-all"><input type="checkbox" id="outbound-select-all" /> انتخاب همه</label>
       </div>
-      <div id="outbound-panel-list" class="routing-panel-list muted">در حال بارگذاری…</div>
+      <div id="outbound-panel-list" class="routing-panel-list rm-panel-grid">در حال بارگذاری…</div>
     </section>
     <section class="card routing-editor-card">
       <h2 class="card-title">Outboundهای پنل</h2>
-      <div id="outbound-editor-status" class="muted">برای مشاهده Outboundهای فعلی، یک پنل را انتخاب کنید.</div>
+      <div id="outbound-editor-status" class="muted">برای مشاهده Outboundهای فعلی، روی نام یک پنل بزنید. چک‌باکس‌ها مقصد ایجاد گروهی را مشخص می‌کنند.</div>
       <div id="outbound-list-wrap" class="routing-rules-wrap" hidden>
         <h3 class="card-title routing-subtitle">قالب (xraySetting)</h3>
         <div class="table-scroll">

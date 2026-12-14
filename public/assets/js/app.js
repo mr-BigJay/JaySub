@@ -509,7 +509,113 @@ document.addEventListener('DOMContentLoaded', () => {
     const ids = () => [...selected].sort((a,b)=>a-b);
     const signature = () => ids().join(',');
     const exact = () => allowed.length === 8 && allowed.join(',') === signature();
+    const add=byId('rm-add'), save=byId('rm-save'), dialog=byId('rm-rule-dialog');
+    let draft=null, dirty=false, editIndex=-1;
+    const single=()=>selected.size===1 ? states.get(ids()[0]) : null;
+    const canEdit=()=>!!single()?.edit_enabled && !loading && !operating;
+    const discard=()=>{
+      if(dirty && !window.confirm('تغییرات ذخیره نشده حذف شوند؟'))return false;
+      dirty=false;draft=null;return true;
+    };
+    const locked=(i)=>i<4||!!draft?.[i]?.protected;
+    const allowedMove=(from,to)=>draft && from>=0 && to>=0 && from<draft.length && to<draft.length
+      && !locked(from) && !locked(to) && !draft.slice(Math.min(from,to),Math.max(from,to)+1).some((r,i)=>locked(Math.min(from,to)+i));
+    const move=(from,to)=>{
+      if(!canEdit()||!allowedMove(from,to)||from===to)return;
+      const [item]=draft.splice(from,1);draft.splice(to,0,item);dirty=true;renderRules();updateButtons();
+    };
+    const markChanged=()=>{dirty=true;renderRules();updateButtons();};
+    const editorButton=(label,fn,disabled=false,title=label)=>{
+      const b=node('button','btn btn-secondary rm-rule-btn',label);b.type='button';b.disabled=disabled;b.title=title;b.setAttribute('aria-label',title);b.addEventListener('click',fn);return b;
+    };
+    const fields=['source','sourcePort','network','protocol','attrs','ip','domain','user','port','inboundTag'];
+    const lists=new Set(['source','protocol','ip','domain','user','inboundTag']);
+    const openRule=(index=-1)=>{
+      if(!canEdit())return;
+      editIndex=index;
+      const state=single();
+      const raw=index<0?{}:draft[index].raw;
+      byId('rm-dialog-title').textContent=index<0?'+ Routing Rules':'Edit Routing Rule';
+      byId('rm-dialog-submit').textContent=index<0?'Create':'Update';
+      byId('rm-dialog-error').textContent='';
+      for(const field of fields)byId('rm-field-'+field).value='';
+      for(const key of ['outboundTag','balancerTag']){
+        const select=byId('rm-field-'+key);select.replaceChildren();
+        const none=node('option','','(none)');none.value='';select.append(none);
+        const tags=key==='outboundTag'?state.outbound_tags:state.balancer_tags;
+        for(const tag of tags||[]){const o=node('option','',tag);o.value=tag;select.append(o);}
+        select.value='';
+      }
+      // Existing rules use exact JSON editing so unknown fields are never silently dropped.
+      byId('rm-basic-fields').hidden=index>=0;
+      byId('rm-advanced').open=index>=0;
+      byId('rm-json').value=index>=0?JSON.stringify(raw,null,2):'';
+      dialog.showModal();
+    };
+    const renderEditor=()=>{
+      if(!draft)draft=single().rules.map((r,index)=>({index,raw:r.raw_json?JSON.parse(r.raw_json):r.raw,protected:r.protected}));
+      status.textContent=(dirty?'تغییرات ذخیره نشده — ':'')+draft.length+' قانون · چهار قانون اول و API/Metrics قفل';
+      draft.forEach((item,i)=>{
+        const card=node('article','rm-rule'+([4,5].includes(i)?' rm-focus':''));card.dataset.ruleIndex=String(i);
+        const head=node('header','rm-rule-head');
+        head.append(node('span','rm-priority',i+1),node('strong','rm-target',item.raw.outboundTag||item.raw.balancerTag||'—'));
+        if(locked(i))head.append(node('span','rm-pill','🔒 ثابت'));
+        else{
+          const handle=editorButton('⠿',()=>{},false,'درگ برای تغییر اولویت');
+          handle.className+=' rm-drag';
+          handle.addEventListener('pointerdown',ev=>{if(!canEdit()||ev.button!==0)return;ev.preventDefault();handle.setPointerCapture(ev.pointerId);card.classList.add('rm-dragging');});
+          handle.addEventListener('pointerup',ev=>{if(!handle.hasPointerCapture(ev.pointerId))return;handle.releasePointerCapture(ev.pointerId);card.classList.remove('rm-dragging');const target=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('[data-rule-index]');if(target)move(i,Number(target.dataset.ruleIndex));});
+          handle.addEventListener('pointercancel',()=>card.classList.remove('rm-dragging'));
+          head.append(handle,editorButton('↑',()=>move(i,i-1),!allowedMove(i,i-1),'بالا'),editorButton('↓',()=>move(i,i+1),!allowedMove(i,i+1),'پایین'));
+        }
+        card.append(head);
+        const detail=node('details','rm-variant');detail.append(node('summary','rm-variant-summary','جزئیات قانون'));
+        const body=node('div','rm-detail');const dl=node('dl','rm-fields');
+        for(const [k,v] of Object.entries(item.raw)){const field=node('div');field.append(node('dt','',k),node('dd','',typeof v==='object'?JSON.stringify(v):v));dl.append(field);}
+        body.append(dl);
+        if(!locked(i)){
+          const actions=node('div','rm-rule-edit-actions');
+          actions.append(editorButton('ویرایش',()=>openRule(i)),editorButton('حذف',()=>{if(!canEdit())return;if(draft.slice(i+1).some(r=>r.protected)){status.textContent='حذف باعث تغییر اولویت قانون محافظت‌شده می‌شود.';return;}if(window.confirm('قانون از پیش‌نویس حذف شود؟')){draft.splice(i,1);markChanged();}}));
+          body.append(actions);
+        }
+        detail.append(body);card.append(detail);rules.append(card);
+      });
+    };
+    add?.addEventListener('click',()=>openRule());
+    byId('rm-dialog-close')?.addEventListener('click',()=>dialog.close());
+    byId('rm-dialog-cancel')?.addEventListener('click',()=>dialog.close());
+    byId('rm-rule-form')?.addEventListener('submit',ev=>{
+      ev.preventDefault();if(!canEdit())return;
+      try{
+        const json=byId('rm-json').value.trim();let raw;
+        if(json)raw=JSON.parse(json);
+        else{
+          raw={type:'field'};
+          for(const k of fields){const v=byId('rm-field-'+k).value.trim();if(v)raw[k]=lists.has(k)?v.split(',').map(x=>x.trim()).filter(Boolean):v;}
+          for(const k of ['outboundTag','balancerTag']){const v=byId('rm-field-'+k).value;if(v)raw[k]=v;}
+        }
+        if(!raw||Array.isArray(raw)||raw.type!=='field'||!!raw.outboundTag===!!raw.balancerTag)throw Error('Choose exactly one outbound or balancer tag.');
+        const item={raw,protected:false,json:JSON.stringify(raw)};
+        if(editIndex<0)draft.push(item);else if(!locked(editIndex))draft[editIndex]=item;
+        dialog.close();markChanged();
+      }catch(e){byId('rm-dialog-error').textContent=e.message;}
+    });
+    save?.addEventListener('click',async()=>{
+      if(!canEdit()||!dirty||!draft)return;
+      if(!window.confirm('تغییرات این پنل ذخیره شود؟ ممکن است Xray مجدداً راه‌اندازی شود.'))return;
+      const id=ids()[0], state=single();operating=true;updateButtons();
+      status.textContent='در حال بک‌آپ، ذخیره و بررسی سلامت…';
+      try{
+        const res=await get('/admin/routing/api/panel/'+id+'/rules/save',{_csrf:csrf,revision:state.revision,draft:draft.map(r=>r.json?{json:r.json}:{index:r.index})});
+        dirty=false;draft=null;states.delete(id);operating=false;await loadSelected();
+        status.textContent=res.msg||'ذخیره شد';
+      }catch(e){status.textContent=e.message+' — پیش از تلاش دوباره وضعیت پنل را بررسی کنید.';}
+      finally{operating=false;updateButtons();}
+    });
     const updateButtons = () => {
+      if(add)add.disabled=!canEdit();
+      if(save)save.disabled=!canEdit()||!dirty;
+      byId('rm-view-mode').textContent=canEdit()?'ویرایش تک‌پنل':'نمای تجمیعی';
       preview.disabled = operating || loading || selected.size !== 8;
       apply.disabled = operating || loading || !writeEnabled || !exact() || approved !== signature() || !approved;
       refresh.disabled = operating || loading;
@@ -539,6 +645,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const dot = node('span','rm-connection'+(connected?' is-online':''),connected?'متصل':'نامشخص / خطا');
         info.append(dot); card.append(cb,info);
         cb.addEventListener('change',()=>{
+          if(!discard()){cb.checked=selected.has(p.id);return;}
           if(cb.checked) selected.add(p.id); else selected.delete(p.id);
           invalidate(); renderPanels(); loadSelected();
         });
@@ -564,6 +671,7 @@ document.addEventListener('DOMContentLoaded', () => {
         errors.hidden=false; errors.append(node('p','rm-error',p.name+' — '+(states.get(p.id)?.error || 'خواندن ناموفق')));
       }
       if (!loaded.length) return;
+      if(canEdit()){renderEditor();return;}
       const max = Math.max(...loaded.map(p=>states.get(p.id).rules.length));
       for (let i=0;i<max;i++) {
         const priority=i+1, groups=new Map();
@@ -609,7 +717,7 @@ document.addEventListener('DOMContentLoaded', () => {
         await Promise.all(queue.slice(i,i+3).map(async id=>{
           try {
             const data=await get('/admin/routing/api/panel/'+id+'/rules');
-            if(token===revision)states.set(id,{ok:true,rules:Array.isArray(data.rules)?data.rules:[]});
+            if(token===revision)states.set(id,{...data,ok:true,rules:Array.isArray(data.rules)?data.rules:[]});
           } catch(e) {if(token===revision)states.set(id,{ok:false,error:e.message});}
         }));
         if(token!==revision)return;
@@ -618,6 +726,7 @@ document.addEventListener('DOMContentLoaded', () => {
       loading=false;renderRules();updateButtons();
     };
     all.addEventListener('change',()=>{
+      if(!discard()){renderPanels();return;}
       selected=new Set(all.checked?panels.map(p=>p.id):[]);
       invalidate();renderPanels();loadSelected();
     });
@@ -636,7 +745,7 @@ document.addEventListener('DOMContentLoaded', () => {
         invalidate();renderPanels();await loadSelected();
       }catch(e){loading=false;status.textContent=e.message;list.textContent='بارگذاری پنل‌ها ناموفق بود؛ دوباره تلاش کنید.';updateButtons();}
     };
-    refresh.addEventListener('click',loadFleet);
+    refresh.addEventListener('click',()=>{if(discard())loadFleet();});
     const showResults = rows => {
       results.replaceChildren();results.hidden=false;
       for(const r of rows){
@@ -772,7 +881,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       panels.forEach((p) => {
         const row = document.createElement('div');
-        row.className = 'routing-panel-item' + (p.id === activePanelId ? ' is-active' : '');
+        row.className = 'routing-panel-item rm-panel' + (p._checked ? ' is-selected' : '') + (p.id === activePanelId ? ' is-active' : '');
         const label = document.createElement('label');
         label.className = 'routing-panel-check';
         const cb = document.createElement('input');
@@ -797,6 +906,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cb.addEventListener('click', (ev) => ev.stopPropagation());
         cb.addEventListener('change', () => {
           p._checked = cb.checked;
+          row.classList.toggle('is-selected',cb.checked);
           if (selectAllEl) {
             selectAllEl.checked = panels.every((x) => x._checked);
             selectAllEl.indeterminate = panels.some((x) => x._checked) && !selectAllEl.checked;
@@ -826,7 +936,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (cardsEl) {
           const card = document.createElement('article');
-          card.className = 'routing-rule-card';
+          card.className = 'routing-rule-card rm-outbound-card';
           const title = document.createElement('strong');
           title.textContent = ob.tag || '';
           const detail = document.createElement('span');
