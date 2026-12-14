@@ -126,7 +126,7 @@ final class OutboundSaveGuardTest extends TestCase
             ],
         ];
         self::assertTrue(OutboundSaveGuard::isPanelAllowed(3, $config));
-        $this->expectException(\\RuntimeException::class);
+        $this->expectException(\RuntimeException::class);
         OutboundSaveGuard::assertPersistAllowed(3, $config);
     }
 
