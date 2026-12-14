@@ -511,8 +511,18 @@ document.addEventListener('DOMContentLoaded', () => {
     const exact = () => allowed.length === 8 && allowed.join(',') === signature();
     const add=byId('rm-add'), save=byId('rm-save'), dialog=byId('rm-rule-dialog');
     let draft=null, dirty=false, editIndex=-1;
-    const single=()=>selected.size===1 ? states.get(ids()[0]) : null;
-    const canEdit=()=>!!single()?.edit_enabled && !loading && !operating;
+    const ruleSignature=state=>JSON.stringify(state.rules.map(r=>canonical(r.raw_json?JSON.parse(r.raw_json):r.raw)));
+    const single=()=>{
+      const current=ids().map(id=>states.get(id));
+      if(!current.length||current.some(s=>!s?.ok||!s.edit_enabled))return null;
+      if(current.length===1)return current[0];
+      if(current.length>8||current.some(s=>!s.shared_edit_enabled))return null;
+      const first=current[0], sig=ruleSignature(first);
+      if(current.some(s=>ruleSignature(s)!==sig))return null;
+      const common=key=>(first[key]||[]).filter(tag=>current.every(s=>(s[key]||[]).includes(tag)));
+      return {...first,outbound_tags:common('outbound_tags'),balancer_tags:common('balancer_tags')};
+    };
+    const canEdit=()=>!loading && !operating && !!single();
     const discard=()=>{
       if(dirty && !window.confirm('تغییرات ذخیره نشده حذف شوند؟'))return false;
       dirty=false;draft=null;return true;
@@ -554,7 +564,7 @@ document.addEventListener('DOMContentLoaded', () => {
     };
     const renderEditor=()=>{
       if(!draft)draft=single().rules.map((r,index)=>({index,raw:r.raw_json?JSON.parse(r.raw_json):r.raw,protected:r.protected}));
-      status.textContent=(dirty?'تغییرات ذخیره نشده — ':'')+draft.length+' قانون · چهار قانون اول و API/Metrics قفل';
+      status.textContent=(dirty?'تغییرات ذخیره نشده — ':'')+draft.length+' قانون · '+selected.size+' پنل انتخاب‌شده · چهار قانون اول و API/Metrics قفل';
       draft.forEach((item,i)=>{
         const card=node('article','rm-rule'+([4,5].includes(i)?' rm-focus':''));card.dataset.ruleIndex=String(i);
         const head=node('header','rm-rule-head');
@@ -602,22 +612,31 @@ document.addEventListener('DOMContentLoaded', () => {
     });
     save?.addEventListener('click',async()=>{
       if(!canEdit()||!dirty||!draft)return;
-      if(!window.confirm('تغییرات این پنل ذخیره شود؟ ممکن است Xray مجدداً راه‌اندازی شود.'))return;
-      const id=ids()[0], state=single();operating=true;updateButtons();
+      const targets=ids().map(id=>({id,revision:states.get(id).revision}));
+      if(!window.confirm('تغییرات روی '+targets.length+' پنل انتخاب‌شده ذخیره شود؟ ممکن است Xray مجدداً راه‌اندازی شود.'))return;
+      const id=targets[0].id, state=single();operating=true;updateButtons();
       status.textContent='در حال بک‌آپ، ذخیره و بررسی سلامت…';
       try{
-        const res=await get('/admin/routing/api/panel/'+id+'/rules/save',{_csrf:csrf,revision:state.revision,draft:draft.map(r=>r.json?{json:r.json}:{index:r.index})});
-        dirty=false;draft=null;states.delete(id);operating=false;await loadSelected();
+        const entries=draft.map(r=>r.json?{json:r.json}:{index:r.index});
+        let res;
+        if(targets.length===1)res=await get('/admin/routing/api/panel/'+id+'/rules/save',{_csrf:csrf,revision:state.revision,draft:entries});
+        else {
+          const response=await fetch('/admin/routing/api/selected/rules/save',{credentials:'same-origin',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({_csrf:csrf,targets,draft:entries})});
+          res=await response.json();
+          if(res.results?.length)showResults(res.results);
+          if(!response.ok||!res.ok)throw Error(res.error||'ذخیره گروهی ناموفق');
+        }
+        dirty=false;draft=null;targets.forEach(t=>states.delete(t.id));operating=false;await loadSelected();
         status.textContent=res.msg||'ذخیره شد';
-      }catch(e){status.textContent=e.message+' — پیش از تلاش دوباره وضعیت پنل را بررسی کنید.';}
+      }catch(e){const msg=e.message;dirty=false;draft=null;targets.forEach(t=>states.delete(t.id));operating=false;await loadSelected();status.textContent=msg+' — وضعیت پنل‌ها را بررسی کنید.';}
       finally{operating=false;updateButtons();}
     });
     const updateButtons = () => {
       if(add)add.disabled=!canEdit();
       if(save)save.disabled=!canEdit()||!dirty;
-      byId('rm-view-mode').textContent=canEdit()?'ویرایش تک‌پنل':'نمای تجمیعی';
-      preview.disabled = operating || loading || selected.size !== 8;
-      apply.disabled = operating || loading || !writeEnabled || !exact() || approved !== signature() || !approved;
+      byId('rm-view-mode').textContent=canEdit()?(selected.size===1?'ویرایش تک‌پنل':'ویرایش مشترک '+selected.size+' پنل'):'نمای تجمیعی';
+      preview.disabled = operating || loading || dirty || selected.size !== 8;
+      apply.disabled = operating || loading || dirty || !writeEnabled || !exact() || approved !== signature() || !approved;
       refresh.disabled = operating || loading;
       all.disabled = operating || loading || panels.length === 0;
       list.querySelectorAll('input').forEach(el => {el.disabled = operating || loading;});
@@ -672,6 +691,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       if (!loaded.length) return;
       if(canEdit()){renderEditor();return;}
+      if(chosen.length>1)status.textContent+=' برای ویرایش مشترک، تمام قوانین و ترتیب آنها باید یکسان و مجوز فعال باشد.';
       const max = Math.max(...loaded.map(p=>states.get(p.id).rules.length));
       for (let i=0;i<max;i++) {
         const priority=i+1, groups=new Map();
