@@ -507,6 +507,8 @@ document.addEventListener('DOMContentLoaded', () => {
     let protectedCount = 0;
     let swapWriteEnabled = false;
     let swapPanelIds = [];
+    let swapPreviewReady = false;
+    let swapPreviewIds = [];
 
     const statusClass = (p) => {
       const st = (p.connection_status || '').toLowerCase();
@@ -543,6 +545,9 @@ document.addEventListener('DOMContentLoaded', () => {
         row.querySelector('.routing-panel-cb')?.addEventListener('click', (ev) => ev.stopPropagation());
         row.querySelector('.routing-panel-cb')?.addEventListener('change', (ev) => {
           p._checked = ev.target.checked;
+          swapPreviewReady = false;
+          swapPreviewIds = [];
+          if (swapApplyButton) swapApplyButton.disabled = true;
         });
         panelListEl.appendChild(row);
       });
@@ -858,11 +863,16 @@ document.addEventListener('DOMContentLoaded', () => {
           body: JSON.stringify({ _csrf: csrf, panel_ids: panelIds }),
         });
         renderSwapResults(res.panels || []);
+        swapPreviewReady = !!res.ready && res.ok !== false;
+        swapPreviewIds = swapPreviewReady ? normalizedPanelIds(panelIds) : [];
         if (swapStatus) swapStatus.textContent = res.message || (res.ready ? 'پیش‌نمایش آماده است.' : 'پیش‌بررسی ناموفق بود.');
         if (swapApplyButton) {
-          swapApplyButton.disabled = !(swapWriteEnabled && res.ready && exactSwapSelection(panelIds));
+          swapApplyButton.disabled = !(swapWriteEnabled && swapPreviewReady && exactSwapSelection(panelIds));
         }
       } catch {
+        swapPreviewReady = false;
+        swapPreviewIds = [];
+        if (swapApplyButton) swapApplyButton.disabled = true;
         if (swapStatus) swapStatus.textContent = 'دریافت پیش‌نمایش ناموفق بود.';
       }
     });
@@ -877,6 +887,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (swapStatus) swapStatus.textContent = 'برای اعمال باید دقیقاً همان ۸ پنل مجاز انتخاب شوند.';
         return;
       }
+      if (!swapPreviewReady || normalizedPanelIds(panelIds).some((id, index) => id !== swapPreviewIds[index])) {
+        if (swapStatus) swapStatus.textContent = 'ابتدا پیش‌نمایش موفق را روی همین ۸ پنل اجرا کنید.';
+        return;
+      }
       if (!window.confirm('اولویت ۵ و ۶ در هر ۸ پنل جابه‌جا شود؟ قبل از اولین تغییر از هر ۸ پنل بک‌آپ گرفته می‌شود. در صورت شکست، پنل‌های تغییرکرده به نسخه قبلی بازمی‌گردند.')) return;
       swapApplyButton.disabled = true;
       if (swapStatus) swapStatus.textContent = 'در حال اعمال گروهی و بررسی سلامت Xray…';
@@ -887,6 +901,13 @@ document.addEventListener('DOMContentLoaded', () => {
           body: JSON.stringify({ _csrf: csrf, panel_ids: panelIds }),
         });
         renderSwapResults(res.results || []);
+        swapPreviewReady = false;
+        swapPreviewIds = [];
+        if (swapApplyButton) swapApplyButton.disabled = true;
+        if (res.ok === false) {
+          if (swapStatus) swapStatus.textContent = res.error || 'اعمال توسط سرور رد شد.';
+          return;
+        }
         if (swapStatus) {
           swapStatus.textContent = res.critical
             ? 'هشدار بحرانی: بازگردانی یکی از پنل‌ها کامل نشد؛ وضعیت بحرانی را بررسی کنید.'
@@ -898,6 +919,9 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         if (activePanelId) loadPanelRules(activePanelId);
       } catch {
+        swapPreviewReady = false;
+        swapPreviewIds = [];
+        if (swapApplyButton) swapApplyButton.disabled = true;
         if (swapStatus) swapStatus.textContent = 'اعمال گروهی ناموفق بود؛ وضعیت پنل‌ها را بررسی کنید.';
       }
     });
@@ -907,6 +931,9 @@ document.addEventListener('DOMContentLoaded', () => {
         p._checked = !!selectAllEl.checked
           && (!swapWriteEnabled || swapPanelIds.includes(Number(p.id)));
       });
+      swapPreviewReady = false;
+      swapPreviewIds = [];
+      if (swapApplyButton) swapApplyButton.disabled = true;
       renderPanelList();
     });
 
@@ -924,7 +951,7 @@ document.addEventListener('DOMContentLoaded', () => {
         }));
         if (selectAllEl) selectAllEl.checked = panels.length > 0
           && panels.every((p) => p._checked);
-        if (swapApplyButton) swapApplyButton.disabled = !swapWriteEnabled;
+        if (swapApplyButton) swapApplyButton.disabled = true;
         if (swapStatus && !swapWriteEnabled) {
           swapStatus.textContent = 'حالت فقط‌خواندنی: پیش‌نمایش فعال است؛ برای اعمال، routing_persistence را با دقیقاً ۸ شناسه پنل و production_confirmed=true تنظیم کنید.';
         }
