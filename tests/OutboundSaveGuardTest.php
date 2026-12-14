@@ -134,4 +134,24 @@ final class OutboundSaveGuardTest extends TestCase
     {
         self::assertFalse(RoutingSaveGuard::PERSIST_ENABLED);
     }
+
+    public function testSelectedModeAllowsOnlyExplicitlyApprovedSubsets(): void
+    {
+        $config=['outbound_persistence'=>['mode'=>'selected','production_confirmed'=>true,'panel_ids'=>range(1,8)]];
+        self::assertSame('selected',OutboundSaveGuard::mode($config));
+        self::assertSame(range(1,8),OutboundSaveGuard::allowedPanelIds($config));
+        OutboundSaveGuard::assertTargetsAllowed([2,5,8],$config);
+        OutboundSaveGuard::assertTargetsAllowed([2],$config);
+        OutboundSaveGuard::assertTargetsAllowed(range(1,8),$config);
+        foreach ([[],[1,9],[1,1],['bad']] as $ids) {
+            try {
+                OutboundSaveGuard::assertTargetsAllowed($ids,$config);
+                self::fail('Invalid subset accepted');
+            } catch (\RuntimeException) {
+                self::assertTrue(true);
+            }
+        }
+        $config['outbound_persistence']['production_confirmed']=false;
+        self::assertFalse(OutboundSaveGuard::isEnabled($config));
+    }
 }
