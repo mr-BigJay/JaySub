@@ -77,9 +77,18 @@ final class PanelRoutingService
 
         $split = XrayRoutingRules::splitProtectedRules($parsed['rules']);
         $summaries = [];
+        $nodes = [];
+        if ($parsed['xraySettingPersistable'] ?? false) {
+            $nodes = XraySettingJson::decodeRoot($parsed['xraySettingRaw'])->routing->rules ?? [];
+        }
         $prio = 1;
         foreach ($parsed['rules'] as $rule) {
-            $summaries[] = XrayRoutingRules::summarizeRule($rule, $prio++);
+            $summary = XrayRoutingRules::summarizeRule($rule, $prio);
+            if (isset($nodes[$prio - 1]) && is_object($nodes[$prio - 1])) {
+                $summary['raw_json'] = json_encode($nodes[$prio - 1], JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+            }
+            $summaries[] = $summary;
+            $prio++;
         }
 
         return [
