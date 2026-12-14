@@ -6,7 +6,8 @@ namespace App\Services;
 
 use App\Core\Encryption;
 use App\Xui\OutboundJsonTree;
-use App\Xui\XrayOutbounds;
+use App\Xui\XraySettingJson;
+use App\Xui\XraySettingOutboundJson;
 
 final class BulkOutboundService
 {
@@ -162,10 +163,7 @@ final class BulkOutboundService
                 'message' => 'پیش‌بررسی پنل انجام نشد',
                 'ok' => false,
             ];
-            if (($row['status'] ?? '') === 'already_exists') {
-                continue;
-            }
-            if (($row['status'] ?? '') !== 'ready') {
+            if (!in_array($row['status'] ?? '', ['ready','already_exists'], true)) {
                 $preflightFailed = true;
                 continue;
             }
@@ -225,7 +223,9 @@ final class BulkOutboundService
                     'panel_name' => $row['panel_name'] ?? '',
                     'client' => $client,
                     'snapshot' => $snapshot,
+                    'expected' => XraySettingOutboundJson::appendOutbound($snapshot['raw'], $outbound),
                 ];
+                $rowsById[$pid] = array_merge($row, ['status'=>'ready','ok'=>false]);
             } catch (\Throwable $e) {
                 $rowsById[$pid] = [
                     'panel_id' => $pid,
@@ -306,16 +306,36 @@ final class BulkOutboundService
                 continue;
             }
 
-            $save = PanelOutboundService::addOutbound(
-                $pid,
-                OutboundJsonTree::cloneNode($outbound),
-                $encryption,
-                $config,
-                $adminId,
-                true,
-                $item['snapshot']['raw'],
-                $item['backup_file'],
-            );
+            $attempted = false;
+            try {
+                $fresh = PanelOutboundService::fetchPersistableSnapshot($item['client']);
+                if ($fresh === null || !XraySettingJson::configsStructurallyEqual($item['snapshot']['raw'], $fresh['raw'])
+                    || PanelOutboundService::classifyTagOnConfig($fresh['raw'], OutboundJsonTree::tag($outbound), $outbound, $fresh['subscriptionOutboundTags']) !== 'ready') {
+                    $save = ['ok'=>false,'error'=>'تنظیمات یا Tag بعد از پیش‌بررسی تغییر کرده است'];
+                } else {
+                    $attempted = true;
+                    $save = OutboundSaveWorkflow::persistAfterBackup(
+                        $item['client'], $item['snapshot']['raw'], $item['expected'],
+                        $item['snapshot']['outboundTestUrl'], $item['backup_file'], $pid, $adminId
+                    );
+                }
+            } catch (\Throwable $e) {
+                $save = ['ok'=>false,'error'=>$e->getMessage()];
+                if ($attempted) {
+                    try {
+                        $current = OutboundSaveWorkflow::fetchPersistableRaw($item['client']);
+                        if ($current !== null && XraySettingJson::configsStructurallyEqual($item['expected'], $current)) {
+                            $restore = RoutingRollbackCoordinator::restoreOriginalAndVerify($item['client'], $item['snapshot']['raw'], $item['snapshot']['outboundTestUrl']);
+                            $save['rolled_back'] = !empty($restore['ok']);
+                            $save['critical'] = empty($restore['ok']);
+                        } else {
+                            $save['critical'] = $current === null
+                                || !XraySettingJson::configsStructurallyEqual($item['snapshot']['raw'], $current)
+                                || !(XrayHealthVerifier::verify($item['client'])['ok'] ?? false);
+                        }
+                    } catch (\Throwable $ignored) { $save['critical'] = true; }
+                }
+            }
 
             if (!($save['ok'] ?? false)) {
                 $rowsById[$pid] = [
@@ -333,12 +353,16 @@ final class BulkOutboundService
 
                 foreach (array_reverse($committed) as $entry) {
                     $previous = $entry['item'];
-                    $restore = RoutingRollbackCoordinator::restoreOriginalAndVerify(
-                        $previous['client'],
-                        $previous['snapshot']['raw'],
-                        $previous['snapshot']['outboundTestUrl'],
-                    );
+                    try {
+                        $current = OutboundSaveWorkflow::fetchPersistableRaw($previous['client']);
+                        $restore = $current !== null && XraySettingJson::configsStructurallyEqual($previous['expected'], $current)
+                            ? RoutingRollbackCoordinator::restoreOriginalAndVerify($previous['client'], $previous['snapshot']['raw'], $previous['snapshot']['outboundTestUrl'])
+                            : ['ok'=>false,'error'=>'تنظیمات پس از ذخیره تغییر کرده؛ برای جلوگیری از بازنویسی، بازگردانی خودکار متوقف شد'];
+                    } catch (\Throwable $e) {
+                        $restore = ['ok'=>false,'error'=>$e->getMessage()];
+                    }
                     $previousId = $previous['panel_id'];
+                    $rowsById[$previousId]['ok'] = false;
                     if ($restore['ok'] ?? false) {
                         $rowsById[$previousId]['status'] = 'rolled_back';
                         $rowsById[$previousId]['message'] = 'به‌دلیل شکست پنل دیگر، تنظیمات به نسخه قبل برگشت و سلامت Xray تأیید شد';
@@ -407,7 +431,11 @@ final class BulkOutboundService
     {
         $rows = [];
         foreach (self::normalizePanelIds($targetPanelIds) as $pid) {
-            $rows[] = self::previewRow($pid, $outbound, $encryption);
+            try {
+                $rows[] = self::previewRow($pid, $outbound, $encryption);
+            } catch (\Throwable $e) {
+                $rows[] = ['panel_id'=>$pid,'status'=>'connection_failed','message'=>'خواندن پنل ناموفق بود'];
+            }
         }
 
         return $rows;
