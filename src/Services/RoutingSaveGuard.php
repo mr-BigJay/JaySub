@@ -14,8 +14,9 @@ final class RoutingSaveGuard
     public static function singlePanelAllowed(int $panelId, array $config): bool
     {
         $settings = $config['routing_single_editor'] ?? [];
-        return ($settings['enabled'] ?? false) === true
-            && in_array($panelId, $settings['panel_ids'] ?? [], true);
+        return is_array($settings) && ($settings['enabled'] ?? false) === true
+            && is_array($settings['panel_ids'] ?? null)
+            && $panelId > 0 && in_array($panelId, $settings['panel_ids'], true);
     }
 
     public static function assertPersistAllowed(): void
