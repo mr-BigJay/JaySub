@@ -4,60 +4,103 @@ declare(strict_types=1);
 
 namespace App\Services;
 
-/**
- * Fail-closed write gate for Xray Outbound settings.
- *
- * Full fleet persistence remains locked. A non-production canary may be
- * explicitly authorized in the server-side config, for exactly one panel.
- * Never enable all-panel writes by flipping PERSIST_ENABLED.
- */
+/** Fail-closed Outbound write gate: exact canary or exact eight-panel fleet only. */
 final class OutboundSaveGuard
 {
-    /** Hard lock on fleet / unrestricted persistence. */
     public const PERSIST_ENABLED = false;
+    private const FLEET_PANEL_COUNT = 8;
 
-    /** @param array<string, mixed> $config */
     public static function canaryPanelId(array $config): ?int
     {
         $settings = $config['outbound_persistence'] ?? null;
-        if (!is_array($settings)
-            || ($settings['mode'] ?? '') !== 'canary'
+        if (!is_array($settings) || ($settings['mode'] ?? '') !== 'canary'
             || ($settings['nonproduction_confirmed'] ?? false) !== true) {
             return null;
         }
-
         $rawId = $settings['canary_panel_id'] ?? null;
         if (!(is_int($rawId) || (is_string($rawId) && ctype_digit($rawId)))) {
             return null;
         }
         $id = (int) $rawId;
-
         return $id > 0 ? $id : null;
     }
 
-    /**
-     * @param list<int|string> $targetIds
-     * @param array<string, mixed> $config
-     */
-    public static function assertTargetsAllowed(array $targetIds, array $config): void
+    /** @return list<int> */
+    public static function fleetPanelIds(array $config): array
     {
-        $allowed = self::canaryPanelId($config);
-        $ids = array_values(array_unique(array_map(static fn ($id): int => (int) $id, $targetIds)));
-
-        if ($allowed === null || count($ids) !== 1 || $ids[0] !== $allowed) {
-            throw new \RuntimeException(
-                'ذخیره اوتباند برای این مجموعه پنل‌ها قفل است؛ فقط یک پنل غیرعملیاتیِ مجاز در حالت Canary می‌تواند تغییر کند.',
-            );
+        $settings = $config['outbound_persistence'] ?? null;
+        if (!is_array($settings) || ($settings['mode'] ?? '') !== 'fleet'
+            || ($settings['production_confirmed'] ?? false) !== true) {
+            return [];
         }
+        $rawIds = $settings['panel_ids'] ?? null;
+        if (!is_array($rawIds) || count($rawIds) !== self::FLEET_PANEL_COUNT) {
+            return [];
+        }
+        $ids = [];
+        foreach ($rawIds as $rawId) {
+            if (!(is_int($rawId) || (is_string($rawId) && ctype_digit($rawId)))) {
+                return [];
+            }
+            $id = (int) $rawId;
+            if ($id <= 0 || isset($ids[$id])) {
+                return [];
+            }
+            $ids[$id] = $id;
+        }
+        $ids = array_values($ids);
+        sort($ids, SORT_NUMERIC);
+        return count($ids) === self::FLEET_PANEL_COUNT ? $ids : [];
     }
 
-    /** @param array<string, mixed> $config */
+    public static function mode(array $config): string
+    {
+        if (self::canaryPanelId($config) !== null) return 'canary';
+        if (self::fleetPanelIds($config) !== []) return 'fleet';
+        return 'disabled';
+    }
+
+    /** @return list<int> */
+    public static function allowedPanelIds(array $config): array
+    {
+        $canary = self::canaryPanelId($config);
+        return $canary !== null ? [$canary] : self::fleetPanelIds($config);
+    }
+
+    public static function isEnabled(array $config): bool
+    {
+        return self::allowedPanelIds($config) !== [];
+    }
+
+    public static function isPanelAllowed(int $panelId, array $config): bool
+    {
+        return in_array($panelId, self::allowedPanelIds($config), true);
+    }
+
+    /** @param list<int|string> $targetIds */
+    public static function assertTargetsAllowed(array $targetIds, array $config): void
+    {
+        $ids = [];
+        foreach ($targetIds as $rawId) {
+            if (!(is_int($rawId) || (is_string($rawId) && ctype_digit($rawId)))) {
+                throw new \RuntimeException('شناسه پنل نامعتبر است.');
+            }
+            $id = (int) $rawId;
+            if ($id <= 0) throw new \RuntimeException('شناسه پنل نامعتبر است.');
+            $ids[$id] = $id;
+        }
+        $ids = array_values($ids);
+        sort($ids, SORT_NUMERIC);
+        $allowed = self::allowedPanelIds($config);
+        sort($allowed, SORT_NUMERIC);
+        if ($allowed !== [] && $ids === $allowed) return;
+
+        throw new \RuntimeException('ذخیره Outbound قفل است؛ فقط پنل Canary مجاز یا دقیقاً همان ۸ شناسه تعریف‌شده در حالت Fleet قابل تغییر هستند.');
+    }
+
     public static function assertPersistAllowed(?int $panelId = null, array $config = []): void
     {
-        if ($panelId === null) {
-            throw new \RuntimeException('ذخیره سراسری Outbound غیرفعال است.');
-        }
-
+        if ($panelId === null) throw new \RuntimeException('ذخیره سراسری Outbound غیرفعال است.');
         self::assertTargetsAllowed([$panelId], $config);
     }
 }

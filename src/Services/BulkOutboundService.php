@@ -30,6 +30,7 @@ final class BulkOutboundService
                 'message' => 'Outbound مبدأ یافت نشد',
             ]]];
         }
+        $outbound = OutboundJsonTree::withJaySubTag($outbound);
 
         return ['panels' => self::previewRows($targetPanelIds, $outbound, $encryption)];
     }
@@ -43,6 +44,15 @@ final class BulkOutboundService
         object $outbound,
         Encryption $encryption,
     ): array {
+        try {
+            $outbound = OutboundJsonTree::withJaySubTag($outbound);
+        } catch (\InvalidArgumentException $e) {
+            return ['panels' => [[
+                'panel_id' => 0,
+                'status' => 'invalid',
+                'message' => $e->getMessage(),
+            ]]];
+        }
         $err = OutboundJsonTree::validateStructure($outbound);
         if ($err !== null) {
             return ['panels' => [[
@@ -78,6 +88,7 @@ final class BulkOutboundService
                 'message' => 'Outbound مبدأ یافت نشد',
             ]]];
         }
+        $outbound = OutboundJsonTree::withJaySubTag($outbound);
 
         return self::applyToPanels($targetPanelIds, $outbound, $encryption, $config, $adminId);
     }
@@ -96,6 +107,15 @@ final class BulkOutboundService
     ): array {
         OutboundSaveGuard::assertTargetsAllowed($targetPanelIds, $config);
 
+        try {
+            $outbound = OutboundJsonTree::withJaySubTag($outbound);
+        } catch (\InvalidArgumentException $e) {
+            return ['results' => [[
+                'panel_id' => 0,
+                'status' => 'invalid',
+                'message' => $e->getMessage(),
+            ]]];
+        }
         $err = OutboundJsonTree::validateStructure($outbound);
         if ($err !== null) {
             return ['results' => [[
@@ -129,7 +149,7 @@ final class BulkOutboundService
                 continue;
             }
 
-            $save = PanelOutboundService::addOutbound($pid, OutboundJsonTree::cloneNode($outbound), $encryption, $config, $adminId);
+            $save = PanelOutboundService::addOutbound($pid, OutboundJsonTree::cloneNode($outbound), $encryption, $config, $adminId, true);
             if (!($save['ok'] ?? false) && ($save['critical'] ?? false)) {
                 $results[] = [
                     'panel_id' => $pid,
