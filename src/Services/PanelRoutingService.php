@@ -309,17 +309,27 @@ final class PanelRoutingService
         }
         $committed=[]; $failure=null; $critical=false;
         foreach ($items as $item) {
+            $writeAttempted=false;
             try {
                 if (RoutingSaveWorkflow::fetchPersistableRaw($item['client'])!==$item['raw']) {
                     $save=['ok'=>false,'error'=>'تنظیمات بعد از پیش‌بررسی تغییر کرد'];
                 } else {
+                    $writeAttempted=true;
                     $save=RoutingSaveWorkflow::persistAfterBackup($item['client'],$item['raw'],$item['next'],$item['url'],$item['backup'],$item['id'],$adminId);
                 }
             } catch (\Throwable $e) {
                 // A thrown write can have an unknown outcome: inspect/restore this panel too.
                 try {
-                    $restore=RoutingRollbackCoordinator::restoreOriginalAndVerify($item['client'],$item['raw'],$item['url']);
-                    $save=['ok'=>false,'error'=>$e->getMessage(),'rolled_back'=>!empty($restore['ok']),'critical'=>empty($restore['ok'])];
+                    if (!$writeAttempted) {
+                        $save=['ok'=>false,'error'=>$e->getMessage()];
+                    } else {
+                        $current=RoutingSaveWorkflow::fetchPersistableRaw($item['client']);
+                        $unchanged=$current!==null && XraySettingJson::configsStructurallyEqual($item['raw'],$current);
+                        $matches=$current!==null && XraySettingJson::configsStructurallyEqual($item['next'],$current);
+                        $restore=$matches ? RoutingRollbackCoordinator::restoreOriginalAndVerify($item['client'],$item['raw'],$item['url']) : ['ok'=>false];
+                        $healthy=$unchanged && (XrayHealthVerifier::verify($item['client'])['ok'] ?? false);
+                        $save=['ok'=>false,'error'=>$e->getMessage(),'rolled_back'=>!empty($restore['ok']),'critical'=>!$healthy && empty($restore['ok'])];
+                    }
                 } catch (\Throwable $ignored) {
                     $save=['ok'=>false,'error'=>$e->getMessage(),'critical'=>true];
                 }
