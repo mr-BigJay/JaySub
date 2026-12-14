@@ -29,6 +29,45 @@ final class XrayRoutingRulesTest extends TestCase
         self::assertSame('test.com', $merged[1]['domain']);
     }
 
+    public function testSwapPriorityFiveAndSixLeavesFirstFourRulesUntouched(): void
+    {
+        $rules = [];
+        for ($i = 1; $i <= 6; ++$i) {
+            $rules[] = ['domain' => 'rule-' . $i, 'outboundTag' => 'out-' . $i];
+        }
+        $swapped = XrayRoutingRules::swapPriorities($rules, 5, 6);
+        self::assertSame(
+            array_map([XrayRoutingRules::class, 'fingerprint'], array_slice($rules, 0, 4)),
+            array_map([XrayRoutingRules::class, 'fingerprint'], array_slice($swapped, 0, 4)),
+        );
+        self::assertSame('rule-6', $swapped[4]['domain']);
+        self::assertSame('rule-5', $swapped[5]['domain']);
+    }
+
+    public function testImmutablePrefixRejectsAnyContentOrOrderChange(): void
+    {
+        $before = [
+            ['domain' => 'a', 'outboundTag' => 'direct'],
+            ['domain' => 'b', 'outboundTag' => 'direct'],
+            ['domain' => 'c', 'outboundTag' => 'direct'],
+            ['domain' => 'd', 'outboundTag' => 'direct'],
+            ['domain' => 'e', 'outboundTag' => 'proxy'],
+        ];
+        self::assertTrue(XrayRoutingRules::immutablePrefixMatches($before, $before, 4));
+        $changed = $before;
+        [$changed[0], $changed[1]] = [$changed[1], $changed[0]];
+        self::assertFalse(XrayRoutingRules::immutablePrefixMatches($before, $changed, 4));
+        $changed = $before;
+        $changed[3]['outboundTag'] = 'block';
+        self::assertFalse(XrayRoutingRules::immutablePrefixMatches($before, $changed, 4));
+    }
+
+    public function testSwapRejectsMissingPriority(): void
+    {
+        $this->expectException(\\\\InvalidArgumentException::class);
+        XrayRoutingRules::swapPriorities([['outboundTag' => 'direct']], 5, 6);
+    }
+
     public function testValidateUnknownOutboundFails(): void
     {
         $config = [

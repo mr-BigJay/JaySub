@@ -824,18 +824,10 @@ document.addEventListener('DOMContentLoaded', () => {
     let panels = [];
     let activePanelId = 0;
     let persistEnabled = false;
-    let saveMode = 'disabled';
-    let allowedPanelIds = [];
+    let canaryPanelId = null;
     let createBusy = false;
 
     const selectedPanelIds = () => panels.filter((p) => p._checked).map((p) => Number(p.id));
-    const sortedIds = (ids) => ids.map(Number).sort((a, b) => a - b);
-    const exactAllowedSelection = (ids) => {
-      const selected = sortedIds(ids);
-      const allowed = sortedIds(allowedPanelIds);
-      return allowed.length > 0 && selected.length === allowed.length
-        && selected.every((id, index) => id === allowed[index]);
-    };
     const modal = () => window.JaySubOutboundModal;
     const appendTextCell = (tr, text) => {
       const td = document.createElement('td');
@@ -912,7 +904,6 @@ document.addEventListener('DOMContentLoaded', () => {
         cb.type = 'checkbox';
         cb.className = 'routing-panel-cb';
         cb.checked = !!p._checked;
-        cb.disabled = persistEnabled && !allowedPanelIds.includes(Number(p.id));
         label.appendChild(cb);
         const meta = document.createElement('div');
         meta.className = 'routing-panel-meta';
@@ -991,10 +982,7 @@ document.addEventListener('DOMContentLoaded', () => {
 
     byId('outbound-add-btn')?.addEventListener('click', () => modal()?.open());
     selectAllEl?.addEventListener('change', () => {
-      panels.forEach((p) => {
-        p._checked = !!selectAllEl.checked
-          && (!persistEnabled || allowedPanelIds.includes(Number(p.id)));
-      });
+      panels.forEach((p) => { p._checked = !!selectAllEl.checked; });
       renderPanelList();
     });
 
@@ -1041,12 +1029,10 @@ document.addEventListener('DOMContentLoaded', () => {
           });
           return;
         }
-        if (!exactAllowedSelection(ids)) {
+        if (canaryPanelId === null || ids.length !== 1 || ids[0] !== canaryPanelId) {
           modal()?.setState({
             kind: 'warning',
-            message: saveMode === 'fleet'
-              ? 'در حالت Fleet باید دقیقاً همان ۸ پنل مجاز انتخاب شوند؛ هیچ تغییری اعمال نشد.'
-              : 'ذخیره فقط برای پنل Canary مجاز است؛ هیچ تغییری اعمال نشد.',
+            message: 'ذخیره فقط برای یک پنل آزمایشی مجاز است. انتخاب پنل‌ها را محدود کنید؛ هیچ تغییری اعمال نشد.',
             rows,
           });
           return;
@@ -1092,28 +1078,19 @@ document.addEventListener('DOMContentLoaded', () => {
     fetchJson('/admin/outbounds/api/panels')
       .then((res) => {
         persistEnabled = !!res.persist_enabled;
-        saveMode = String(res.save_mode || 'disabled');
-        allowedPanelIds = Array.isArray(res.allowed_panel_ids)
-          ? res.allowed_panel_ids.map(Number).filter((id) => Number.isInteger(id) && id > 0)
-          : [];
         const candidate = Number(res.canary_panel_id);
-        if (saveMode === 'canary' && allowedPanelIds.length === 0
-            && Number.isInteger(candidate) && candidate > 0) {
-          allowedPanelIds = [candidate];
-        }
-        const allowed = new Set(allowedPanelIds);
-        // Locked mode previews all panels. Canary/Fleet modes preselect only the exact allowlist.
+        canaryPanelId = persistEnabled && Number.isInteger(candidate) && candidate > 0
+          ? candidate : null;
+        // In locked mode all panels are selected for preview.
+        // In canary mode ONLY the approved non-production target is selected.
         panels = (res.panels || []).map((p) => ({
           ...p, id: Number(p.id),
-          _checked: persistEnabled ? allowed.has(Number(p.id)) : true,
+          _checked: canaryPanelId === null || Number(p.id) === canaryPanelId,
         }));
         const hint = outboundPage.querySelector('.outbound-safety-hint');
-        if (hint && saveMode === 'canary') {
-          hint.textContent = 'حالت Canary: ذخیره فقط روی پنل آزمایشی مجاز است.';
-        } else if (hint && saveMode === 'fleet') {
-          hint.textContent = 'حالت Fleet: ذخیره فقط روی همان ۸ پنل مجاز انجام می‌شود؛ پیش از هر تغییر، پیش‌نمایش همه پنل‌ها بررسی می‌شود.';
-        } else if (hint) {
-          hint.textContent = 'حالت فقط‌خواندنی: پیش‌نمایش فعال است؛ برای نوشتن باید Canary یا whitelist دقیق ۸ پنل در config.php فعال شود.';
+        if (hint && canaryPanelId !== null) {
+          hint.textContent = 'حالت Canary: ذخیره فقط روی پنل آزمایشی #' + canaryPanelId
+            + ' مجاز است؛ ایجاد گروهی روی پنل‌های عملیاتی همچنان قفل است.';
         }
         renderPanelList();
       })

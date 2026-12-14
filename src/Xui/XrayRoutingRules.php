@@ -68,6 +68,71 @@ final class XrayRoutingRules
         return $config;
     }
 
+    /**
+     * Return fingerprints for the first N rules, preserving their exact order.
+     *
+     * @param list<array<string, mixed>> $rules
+     * @return list<string>|null
+     */
+    public static function prefixFingerprints(array $rules, int $count = 4): ?array
+    {
+        if ($count < 0 || count($rules) < $count) {
+            return null;
+        }
+        $fingerprints = [];
+        for ($i = 0; $i < $count; ++$i) {
+            if (!is_array($rules[$i] ?? null)) {
+                return null;
+            }
+            $fingerprints[] = self::fingerprint($rules[$i]);
+        }
+
+        return $fingerprints;
+    }
+
+    /**
+     * Confirm that an incoming editable list retains an immutable prefix.
+     *
+     * @param list<array<string, mixed>> $before
+     * @param list<array<string, mixed>> $after
+     */
+    public static function immutablePrefixMatches(array $before, array $after, int $count): bool
+    {
+        if ($count < 0) {
+            return false;
+        }
+        $beforePrefix = self::prefixFingerprints($before, $count);
+        $afterPrefix = self::prefixFingerprints($after, $count);
+
+        return $beforePrefix !== null && $afterPrefix !== null && $beforePrefix === $afterPrefix;
+    }
+
+    /**
+     * Swap two one-based routing priorities without changing any other rule.
+     *
+     * @param list<array<string, mixed>> $rules
+     * @return list<array<string, mixed>>
+     */
+    public static function swapPriorities(array $rules, int $firstPriority, int $secondPriority): array
+    {
+        $count = count($rules);
+        if ($firstPriority < 1 || $secondPriority < 1
+            || $firstPriority > $count || $secondPriority > $count) {
+            throw new \\InvalidArgumentException('اولویت درخواستی در فهرست قوانین وجود ندارد');
+        }
+        if ($firstPriority === $secondPriority) {
+            return $rules;
+        }
+        $first = $firstPriority - 1;
+        $second = $secondPriority - 1;
+        if (!is_array($rules[$first] ?? null) || !is_array($rules[$second] ?? null)) {
+            throw new \\InvalidArgumentException('قانون‌های انتخاب‌شده ساختار معتبر ندارند');
+        }
+        [$rules[$first], $rules[$second]] = [$rules[$second], $rules[$first]];
+
+        return array_values($rules);
+    }
+
     /** @param array<string, mixed> $rule */
     public static function isProtectedRoutingRule(array $rule): bool
     {
