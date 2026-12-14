@@ -118,7 +118,8 @@ final class BulkRoutingService
         }
 
         $editable = self::editableFromSummaries($state['rules'] ?? []);
-        $change = self::mutateEditable($operation, $editable, $rule, $match, $direction);
+        $fixedEditableCount = max(0, 4 - (int) ($state['protected_count'] ?? 0));
+        $change = self::mutateEditable($operation, $editable, $rule, $match, $direction, $fixedEditableCount);
         if ($change['error'] !== null) {
             return self::row($panelId, $name, 'skipped', $change['error']);
         }
@@ -156,7 +157,8 @@ final class BulkRoutingService
         }
 
         $editable = self::editableFromSummaries($state['rules'] ?? []);
-        $change = self::mutateEditable($operation, $editable, $rule, $match, $direction);
+        $fixedEditableCount = max(0, 4 - (int) ($state['protected_count'] ?? 0));
+        $change = self::mutateEditable($operation, $editable, $rule, $match, $direction, $fixedEditableCount);
         if ($change['error'] !== null) {
             return self::row($panelId, $name, 'skipped', $change['error']);
         }
@@ -207,6 +209,7 @@ final class BulkRoutingService
         ?array $rule,
         ?array $match,
         ?string $direction,
+        int $fixedEditableCount = 0,
     ): array {
         $operation = strtolower(trim($operation));
         if ($operation === 'add') {
@@ -229,6 +232,9 @@ final class BulkRoutingService
             if ($idx === null) {
                 return ['rules' => $editable, 'message' => '', 'error' => 'قانون مطابق در این پنل یافت نشد'];
             }
+            if ($idx < $fixedEditableCount) {
+                return ['rules' => $editable, 'message' => '', 'error' => 'چهار قانون اول مسیریابی قفل هستند'];
+            }
             array_splice($editable, $idx, 1);
 
             return ['rules' => $editable, 'message' => 'حذف یک قانون', 'error' => null];
@@ -242,9 +248,12 @@ final class BulkRoutingService
             if ($idx === null) {
                 return ['rules' => $editable, 'message' => '', 'error' => 'قانون مطابق در این پنل یافت نشد'];
             }
+            if ($idx < $fixedEditableCount) {
+                return ['rules' => $editable, 'message' => '', 'error' => 'چهار قانون اول مسیریابی قفل هستند'];
+            }
             $dir = strtolower((string) $direction);
             if ($dir === 'up') {
-                if ($idx <= 0) {
+                if ($idx <= $fixedEditableCount) {
                     return ['rules' => $editable, 'message' => '', 'error' => 'قانون در بالاترین اولویت است'];
                 }
                 $tmp = $editable[$idx - 1];

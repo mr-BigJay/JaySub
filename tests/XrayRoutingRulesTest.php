@@ -64,7 +64,7 @@ final class XrayRoutingRulesTest extends TestCase
 
     public function testSwapRejectsMissingPriority(): void
     {
-        $this->expectException(\\\\InvalidArgumentException::class);
+        $this->expectException(\InvalidArgumentException::class);
         XrayRoutingRules::swapPriorities([['outboundTag' => 'direct']], 5, 6);
     }
 

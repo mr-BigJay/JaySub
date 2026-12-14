@@ -118,7 +118,7 @@ final class XrayRoutingRules
         $count = count($rules);
         if ($firstPriority < 1 || $secondPriority < 1
             || $firstPriority > $count || $secondPriority > $count) {
-            throw new \\InvalidArgumentException('اولویت درخواستی در فهرست قوانین وجود ندارد');
+            throw new \InvalidArgumentException('اولویت درخواستی در فهرست قوانین وجود ندارد');
         }
         if ($firstPriority === $secondPriority) {
             return $rules;
@@ -126,7 +126,7 @@ final class XrayRoutingRules
         $first = $firstPriority - 1;
         $second = $secondPriority - 1;
         if (!is_array($rules[$first] ?? null) || !is_array($rules[$second] ?? null)) {
-            throw new \\InvalidArgumentException('قانون‌های انتخاب‌شده ساختار معتبر ندارند');
+            throw new \InvalidArgumentException('قانون‌های انتخاب‌شده ساختار معتبر ندارند');
         }
         [$rules[$first], $rules[$second]] = [$rules[$second], $rules[$first]];
 
