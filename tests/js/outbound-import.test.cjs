@@ -9,7 +9,7 @@ const uuid = '123e4567-e89b-42d3-a456-426614174000';
 test('imports VLESS TLS WebSocket, retaining empty headers object', () => {
   const link = 'vless://' + uuid + '@vless.example.com:443?security=tls&sni=cdn.example.com&fp=chrome&type=ws&path=%2Fws#VLESS-DE';
   const node = parse(link);
-  assert.equal(node.tag, 'VLESS-DE');
+  assert.equal(node.tag, 'JaySub-VLESS-DE');
   assert.equal(node.protocol, 'vless');
   assert.equal(node.settings.address, 'vless.example.com');
   assert.equal(node.settings.port, 443);

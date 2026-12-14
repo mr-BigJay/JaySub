@@ -77,6 +77,8 @@ async function setup(options = {}) {
     if (url === '/admin/outbounds/api/panels') {
       return { ok: true, status: 200, json: async () => ({
         ok: true, panels, persist_enabled: options.persist === true,
+        save_mode: options.saveMode || (options.persist ? 'canary' : 'disabled'),
+        allowed_panel_ids: options.allowedIds ?? (options.persist ? [options.canaryId || 1] : []),
         canary_panel_id: options.persist ? (options.canaryId || 1) : null,
       }) };
     }
@@ -118,7 +120,7 @@ test('Create defaults to all panels and never writes while backend guard is off'
 });
 
 test('Create aborts all writes when any selected panel has tag conflict', async () => {
-  const ctx = await setup({ persist: true, preview: [
+  const ctx = await setup({ persist: true, saveMode: 'fleet', allowedIds: [1, 2], preview: [
     { panel_id: 1, panel_name: 'one', status: 'ready' },
     { panel_id: 2, panel_name: 'two', status: 'tag_conflict' },
   ] });
@@ -131,7 +133,7 @@ test('Create aborts all writes when any selected panel has tag conflict', async 
 });
 
 test('Create calls guarded apply only after clean preview and confirmation', async () => {
-  const ctx = await setup({ persist: true, confirm: true });
+  const ctx = await setup({ persist: true, saveMode: 'fleet', allowedIds: [1, 2], confirm: true });
   await ctx.create();
   const posts = ctx.calls.filter((c) => c.init.method === 'POST');
   assert.deepEqual(posts.map((p) => p.url), [
@@ -141,7 +143,7 @@ test('Create calls guarded apply only after clean preview and confirmation', asy
 });
 
 test('Close/cancel confirmation prevents applying to panels', async () => {
-  const ctx = await setup({ persist: true, confirm: false });
+  const ctx = await setup({ persist: true, saveMode: 'fleet', allowedIds: [1, 2], confirm: false });
   await ctx.create();
   assert.equal(ctx.calls.filter((c) => c.url.endsWith('/apply-json')).length, 0);
 });
@@ -156,11 +158,12 @@ test('Canary auto-selects only its approved target', async () => {
   assert.equal(posts.at(-1).url, '/admin/outbounds/api/bulk/apply-json');
 });
 
-test('Canary blocks all-panel apply even when someone selects every panel', async () => {
-  const ctx = await setup({ persist: true });
+test('Canary select-all remains constrained to its approved target', async () => {
+  const ctx = await setup({ persist: true, canaryId: 1 });
   ctx.elements['outbound-select-all'].checked = true;
   ctx.elements['outbound-select-all'].listeners.change();
   await ctx.create();
-  assert.equal(ctx.calls.filter((c) => c.url.endsWith('/apply-json')).length, 0);
-  assert.ok(ctx.states.some((s) => (s.message || '').includes('فقط برای یک پنل آزمایشی')));
+  const apply = ctx.calls.find((c) => c.url.endsWith('/apply-json'));
+  assert.ok(apply);
+  assert.deepEqual(JSON.parse(apply.init.body).panel_ids, [1]);
 });

@@ -1199,7 +1199,7 @@ document.addEventListener('DOMContentLoaded', () => {
             kind: 'warning',
             message: saveMode === 'fleet'
               ? 'در حالت Fleet باید دقیقاً همان ۸ پنل مجاز انتخاب شوند؛ هیچ تغییری اعمال نشد.'
-              : 'ذخیره فقط برای پنل Canary مجاز است؛ هیچ تغییری اعمال نشد.',
+              : 'ذخیره فقط برای یک پنل آزمایشی (Canary) مجاز است؛ هیچ تغییری اعمال نشد.',
             rows,
           });
           return;
@@ -1250,6 +1250,11 @@ document.addEventListener('DOMContentLoaded', () => {
           ? res.allowed_panel_ids.map(Number).filter((id) => Number.isInteger(id) && id > 0)
           : [];
         const candidate = Number(res.canary_panel_id);
+        // Backward compatibility for older API responses that exposed only canary_panel_id.
+        if (persistEnabled && saveMode === 'disabled'
+            && Number.isInteger(candidate) && candidate > 0) {
+          saveMode = 'canary';
+        }
         if (saveMode === 'canary' && allowedPanelIds.length === 0
             && Number.isInteger(candidate) && candidate > 0) {
           allowedPanelIds = [candidate];
@@ -1262,7 +1267,8 @@ document.addEventListener('DOMContentLoaded', () => {
         }));
         const hint = outboundPage.querySelector('.outbound-safety-hint');
         if (hint && saveMode === 'canary') {
-          hint.textContent = 'حالت Canary: ذخیره فقط روی پنل آزمایشی مجاز است.';
+          const canaryTarget = allowedPanelIds[0] || candidate;
+          hint.textContent = 'حالت Canary: ذخیره فقط روی پنل آزمایشی #' + canaryTarget + ' مجاز است.';
         } else if (hint && saveMode === 'fleet') {
           hint.textContent = 'حالت Fleet: ذخیره فقط روی همان ۸ پنل مجاز انجام می‌شود؛ پیش از هر تغییر، پیش‌نمایش همه پنل‌ها بررسی می‌شود.';
         } else if (hint) {
