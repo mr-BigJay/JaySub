@@ -116,6 +116,20 @@ final class OutboundSaveGuardTest extends TestCase
         self::assertSame([], OutboundSaveGuard::fleetPanelIds($config));
     }
 
+    public function testFleetMemberCannotUseDirectSinglePanelWrite(): void
+    {
+        $config = [
+            'outbound_persistence' => [
+                'mode' => 'fleet',
+                'production_confirmed' => true,
+                'panel_ids' => [1, 2, 3, 4, 5, 6, 7, 8],
+            ],
+        ];
+        self::assertTrue(OutboundSaveGuard::isPanelAllowed(3, $config));
+        $this->expectException(\\RuntimeException::class);
+        OutboundSaveGuard::assertPersistAllowed(3, $config);
+    }
+
     public function testRoutingPersistStillDisabled(): void
     {
         self::assertFalse(RoutingSaveGuard::PERSIST_ENABLED);
