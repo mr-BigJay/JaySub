@@ -23,7 +23,7 @@ The example configuration is fail-closed. In the live `config.php`, identify the
 ],
 ~~~
 
-Replace the sample numbers with the exact eight unique positive integer IDs. Outbound canary mode remains available separately with `mode => 'canary'`, `nonproduction_confirmed => true`, and `canary_panel_id`.
+Replace the sample numbers with the exact eight unique positive integer IDs. The order of IDs in the config does not matter; the backend compares the exact set after sorting. Outbound canary mode remains available separately with `mode => 'canary'`, `nonproduction_confirmed => true`, and `canary_panel_id`.
 
 ## Outbound creation workflow
 
