@@ -30,6 +30,7 @@ final class BulkOutboundService
                 'message' => 'Outbound مبدأ یافت نشد',
             ]]];
         }
+        $outbound = OutboundJsonTree::withJaySubTag($outbound);
 
         return ['panels' => self::previewRows($targetPanelIds, $outbound, $encryption)];
     }
@@ -43,6 +44,15 @@ final class BulkOutboundService
         object $outbound,
         Encryption $encryption,
     ): array {
+        try {
+            $outbound = OutboundJsonTree::withJaySubTag($outbound);
+        } catch (\InvalidArgumentException $e) {
+            return ['panels' => [[
+                'panel_id' => 0,
+                'status' => 'invalid',
+                'message' => $e->getMessage(),
+            ]]];
+        }
         $err = OutboundJsonTree::validateStructure($outbound);
         if ($err !== null) {
             return ['panels' => [[
@@ -78,6 +88,7 @@ final class BulkOutboundService
                 'message' => 'Outbound مبدأ یافت نشد',
             ]]];
         }
+        $outbound = OutboundJsonTree::withJaySubTag($outbound);
 
         return self::applyToPanels($targetPanelIds, $outbound, $encryption, $config, $adminId);
     }
@@ -96,6 +107,15 @@ final class BulkOutboundService
     ): array {
         OutboundSaveGuard::assertTargetsAllowed($targetPanelIds, $config);
 
+        try {
+            $outbound = OutboundJsonTree::withJaySubTag($outbound);
+        } catch (\InvalidArgumentException $e) {
+            return ['results' => [[
+                'panel_id' => 0,
+                'status' => 'invalid',
+                'message' => $e->getMessage(),
+            ]]];
+        }
         $err = OutboundJsonTree::validateStructure($outbound);
         if ($err !== null) {
             return ['results' => [[
@@ -120,40 +140,263 @@ final class BulkOutboundService
         array $config,
         ?int $adminId,
     ): array {
-        $results = [];
-        foreach (self::normalizePanelIds($targetPanelIds) as $pid) {
-            $preview = self::previewRow($pid, $outbound, $encryption);
-            if (($preview['status'] ?? '') !== 'ready') {
-                $results[] = $preview + ['ok' => ($preview['status'] ?? '') === 'already_exists'];
+        $ids = self::normalizePanelIds($targetPanelIds);
+        $previews = self::previewRows($ids, $outbound, $encryption);
+        $rowsById = [];
+        foreach ($previews as $preview) {
+            $pid = (int) ($preview['panel_id'] ?? 0);
+            if ($pid > 0) {
+                $rowsById[$pid] = $preview + [
+                    'ok' => ($preview['status'] ?? '') === 'already_exists',
+                ];
+            }
+        }
 
+        // Full fleet preflight before creating backups or writing any panel.
+        $prepared = [];
+        $preflightFailed = false;
+        foreach ($ids as $pid) {
+            $row = $rowsById[$pid] ?? [
+                'panel_id' => $pid,
+                'status' => 'invalid',
+                'message' => 'پیش‌بررسی پنل انجام نشد',
+                'ok' => false,
+            ];
+            if (($row['status'] ?? '') === 'already_exists') {
+                continue;
+            }
+            if (($row['status'] ?? '') !== 'ready') {
+                $preflightFailed = true;
                 continue;
             }
 
-            $save = PanelOutboundService::addOutbound($pid, OutboundJsonTree::cloneNode($outbound), $encryption, $config, $adminId);
-            if (!($save['ok'] ?? false) && ($save['critical'] ?? false)) {
-                $results[] = [
-                    'panel_id' => $pid,
-                    'panel_name' => $preview['panel_name'] ?? '',
-                    'status' => 'critical',
-                    'message' => $save['error'] ?? 'rollback critical',
-                    'ok' => false,
-                ];
-
-                return ['results' => $results, 'stopped' => true];
+            $panel = PanelService::findById($pid);
+            if ($panel === null) {
+                $rowsById[$pid] = array_merge($row, ['status' => 'invalid', 'message' => 'پنل یافت نشد', 'ok' => false]);
+                $preflightFailed = true;
+                continue;
             }
 
-            $status = ($save['skipped'] ?? false) ? 'already_exists' : (($save['ok'] ?? false) ? 'success' : 'failed');
-            $results[] = [
-                'panel_id' => $pid,
-                'panel_name' => $preview['panel_name'] ?? '',
-                'status' => $status,
-                'message' => $save['msg'] ?? $save['error'] ?? '',
-                'ok' => (bool) ($save['ok'] ?? false),
-                'rolled_back' => $save['rolled_back'] ?? false,
+            try {
+                $client = PanelRoutingService::clientForPanel($panel, $encryption);
+                $snapshot = PanelOutboundService::fetchPersistableSnapshot($client);
+                if ($snapshot === null) {
+                    $rowsById[$pid] = [
+                        'panel_id' => $pid,
+                        'panel_name' => $row['panel_name'] ?? '',
+                        'status' => 'read_failed',
+                        'message' => 'خواندن xraySetting برای آماده‌سازی بک‌آپ ناموفق بود',
+                        'ok' => false,
+                    ];
+                    $preflightFailed = true;
+                    continue;
+                }
+
+                $class = PanelOutboundService::classifyTagOnConfig(
+                    $snapshot['raw'],
+                    OutboundJsonTree::tag($outbound),
+                    $outbound,
+                    $snapshot['subscriptionOutboundTags'],
+                );
+                if ($class === 'exists') {
+                    $rowsById[$pid] = array_merge($row, [
+                        'status' => 'already_exists',
+                        'message' => 'Outbound با همین Tag و تنظیمات از قبل وجود دارد',
+                        'ok' => true,
+                    ]);
+                    continue;
+                }
+                if ($class !== 'ready') {
+                    $rowsById[$pid] = [
+                        'panel_id' => $pid,
+                        'panel_name' => $row['panel_name'] ?? '',
+                        'status' => $class === 'conflict' ? 'tag_conflict' : 'invalid',
+                        'message' => $class === 'conflict'
+                            ? 'Tag با تنظیمات متفاوت وجود دارد'
+                            : 'Tag یا ساختار Outbound نامعتبر است',
+                        'ok' => false,
+                    ];
+                    $preflightFailed = true;
+                    continue;
+                }
+
+                $prepared[$pid] = [
+                    'panel_id' => $pid,
+                    'panel_name' => $row['panel_name'] ?? '',
+                    'client' => $client,
+                    'snapshot' => $snapshot,
+                ];
+            } catch (\Throwable $e) {
+                $rowsById[$pid] = [
+                    'panel_id' => $pid,
+                    'panel_name' => $row['panel_name'] ?? '',
+                    'status' => 'preflight_failed',
+                    'message' => $e->getMessage(),
+                    'ok' => false,
+                ];
+                $preflightFailed = true;
+            }
+        }
+
+        if ($preflightFailed) {
+            foreach ($ids as $pid) {
+                if (($rowsById[$pid]['status'] ?? '') === 'ready' || !isset($rowsById[$pid])) {
+                    $rowsById[$pid] = [
+                        'panel_id' => $pid,
+                        'panel_name' => $rowsById[$pid]['panel_name'] ?? '',
+                        'status' => 'not_started',
+                        'message' => 'به‌دلیل خطای پیش‌بررسی در پنل دیگر، هیچ تغییری اعمال نشد',
+                        'ok' => false,
+                    ];
+                }
+            }
+
+            return [
+                'results' => array_values(array_map(static fn (int $id) => $rowsById[$id], $ids)),
+                'stopped' => true,
+                'rolled_back' => false,
             ];
         }
 
-        return ['results' => $results];
+        // Create every required backup before the first write.
+        foreach ($prepared as $pid => $item) {
+            try {
+                $prepared[$pid]['backup_file'] = OutboundBackupService::backupPanelSettings(
+                    $pid,
+                    $item['snapshot']['raw'],
+                    $config,
+                );
+            } catch (\Throwable $e) {
+                $rowsById[$pid] = [
+                    'panel_id' => $pid,
+                    'panel_name' => $item['panel_name'],
+                    'status' => 'backup_failed',
+                    'message' => 'بک‌آپ ناموفق؛ هیچ پنلی تغییر نکرد: ' . $e->getMessage(),
+                    'ok' => false,
+                ];
+                foreach ($ids as $otherId) {
+                    if ($otherId !== $pid && ($rowsById[$otherId]['status'] ?? '') !== 'already_exists') {
+                        $rowsById[$otherId] = [
+                            'panel_id' => $otherId,
+                            'panel_name' => $rowsById[$otherId]['panel_name'] ?? '',
+                            'status' => 'not_started',
+                            'message' => 'به‌دلیل خطای بک‌آپ، عملیات نوشتن شروع نشد',
+                            'ok' => false,
+                        ];
+                    }
+                }
+
+                return [
+                    'results' => array_values(array_map(static fn (int $id) => $rowsById[$id], $ids)),
+                    'stopped' => true,
+                    'rolled_back' => false,
+                ];
+            }
+        }
+
+        $committed = [];
+        $stopped = false;
+        $rollbackFailed = false;
+        foreach ($ids as $position => $pid) {
+            if (($rowsById[$pid]['status'] ?? '') === 'already_exists') {
+                continue;
+            }
+            $item = $prepared[$pid] ?? null;
+            if ($item === null) {
+                continue;
+            }
+
+            $save = PanelOutboundService::addOutbound(
+                $pid,
+                OutboundJsonTree::cloneNode($outbound),
+                $encryption,
+                $config,
+                $adminId,
+                true,
+                $item['snapshot']['raw'],
+                $item['backup_file'],
+            );
+
+            if (!($save['ok'] ?? false)) {
+                $rowsById[$pid] = [
+                    'panel_id' => $pid,
+                    'panel_name' => $item['panel_name'],
+                    'status' => !empty($save['critical'])
+                        ? 'critical'
+                        : (!empty($save['rolled_back']) ? 'rolled_back' : 'failed'),
+                    'message' => (string) ($save['error'] ?? 'ذخیره Outbound ناموفق بود'),
+                    'backup_file' => $item['backup_file'],
+                    'ok' => false,
+                    'rolled_back' => (bool) ($save['rolled_back'] ?? false),
+                ];
+                $rollbackFailed = !empty($save['critical']);
+
+                foreach (array_reverse($committed) as $entry) {
+                    $previous = $entry['item'];
+                    $restore = RoutingRollbackCoordinator::restoreOriginalAndVerify(
+                        $previous['client'],
+                        $previous['snapshot']['raw'],
+                        $previous['snapshot']['outboundTestUrl'],
+                    );
+                    $previousId = $previous['panel_id'];
+                    if ($restore['ok'] ?? false) {
+                        $rowsById[$previousId]['status'] = 'rolled_back';
+                        $rowsById[$previousId]['message'] = 'به‌دلیل شکست پنل دیگر، تنظیمات به نسخه قبل برگشت و سلامت Xray تأیید شد';
+                        $rowsById[$previousId]['rolled_back'] = true;
+                    } else {
+                        $rollbackFailed = true;
+                        $rowsById[$previousId]['status'] = 'critical';
+                        $rowsById[$previousId]['message'] = 'بازگردانی گروهی ناموفق: '
+                            . (string) ($restore['error'] ?? 'وضعیت نامشخص');
+                        $rowsById[$previousId]['rolled_back'] = false;
+                    }
+                }
+
+                foreach (array_slice($ids, $position + 1) as $laterId) {
+                    if (($rowsById[$laterId]['status'] ?? '') !== 'already_exists') {
+                        $rowsById[$laterId] = [
+                            'panel_id' => $laterId,
+                            'status' => 'not_started',
+                            'message' => 'به‌دلیل شکست پنل قبلی، روی این پنل تغییری اعمال نشد',
+                            'ok' => false,
+                        ];
+                    }
+                }
+                $stopped = true;
+                break;
+            }
+
+            $status = ($save['skipped'] ?? false) ? 'already_exists' : 'success';
+            $rowsById[$pid] = [
+                'panel_id' => $pid,
+                'panel_name' => $item['panel_name'],
+                'status' => $status,
+                'message' => (string) ($save['msg'] ?? ''),
+                'backup_file' => $item['backup_file'],
+                'ok' => true,
+                'rolled_back' => false,
+            ];
+            if ($status === 'success' && !($save['noop'] ?? false)) {
+                $committed[] = ['item' => $item];
+            }
+        }
+
+        $results = array_values(array_map(static fn (int $id) => $rowsById[$id], $ids));
+        AuditLogService::log('admin', $adminId, 'outbound_bulk_apply', 'vpn_panel', null, [
+            'panel_ids' => $ids,
+            'results' => array_map(static fn ($row) => [
+                'panel_id' => $row['panel_id'] ?? 0,
+                'status' => $row['status'] ?? 'unknown',
+            ], $results),
+            'rollback_failed' => $rollbackFailed,
+        ]);
+
+        return [
+            'results' => $results,
+            'stopped' => $stopped,
+            'rolled_back' => $stopped && count($committed) > 0 && !$rollbackFailed,
+            'critical' => $rollbackFailed,
+        ];
     }
 
     /**

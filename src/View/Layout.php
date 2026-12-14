@@ -1727,7 +1727,7 @@ HTML;
 
         return <<<HTML
 <div class="routing-page" dir="rtl" data-csrf="{$csrf}">
-  <p class="muted routing-intro">مدیریت <code>routing.rules</code> پنل‌های 3x-ui — قوانین API/آمار محافظت می‌شوند؛ قبل از ذخیره بک‌آپ خودکار گرفته می‌شود.</p>
+  <p class="muted routing-intro">مدیریت <code>routing.rules</code> پنل‌های 3x-ui — اولویت‌های ۱ تا ۴ ثابت می‌مانند؛ تعویض اولویت ۵ و ۶ فقط پس از پیش‌بررسی و بک‌آپ همه ۸ پنل انجام می‌شود.</p>
   <div class="routing-grid">
     <section class="card routing-panels-card">
       <div class="routing-panels-head">
@@ -1756,6 +1756,15 @@ HTML;
   </div>
   <section class="card routing-bulk-card">
     <h2 class="card-title">مدیریت گروهی</h2>
+    <div class="routing-priority-swap">
+      <p class="muted">تعویض خروجی بین اولویت ۵ و ۶ در هر ۸ پنل. قوانین ۱ تا ۴ باید در همه پنل‌ها دقیقاً یکسان باشند و در این عملیات تغییر نمی‌کنند.</p>
+      <div class="routing-bulk-actions">
+        <button type="button" class="btn btn-secondary" id="routing-swap-5-6-preview">پیش‌نمایش تعویض ۵ و ۶</button>
+        <button type="button" class="btn btn-primary" id="routing-swap-5-6-apply" disabled>اعمال روی ۸ پنل</button>
+      </div>
+      <p id="routing-swap-5-6-status" class="muted">ابتدا پیش‌نمایش را اجرا کنید. اعمال گروهی فقط با whitelist دقیق ۸ پنل فعال می‌شود.</p>
+      <div id="routing-swap-5-6-results" class="routing-bulk-results" hidden></div>
+    </div>
     <div class="routing-bulk-form stack">
       <label>عملیات
         <select id="routing-bulk-op" class="input">
@@ -1804,16 +1813,14 @@ HTML;
     public static function adminOutboundsPage(string $csrfToken): string
     {
         $csrf = htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8');
-        $persistHint = OutboundSaveGuard::PERSIST_ENABLED
-            ? 'ذخیره در پنل‌های 3x-ui فعال است.'
-            : 'حالت آزمایشی: مشاهده و پیش‌نمایش فعال است، ذخیره واقعی تا تأیید ایمنی قفل است.';
+        $persistHint = 'Tag تمام Outboundهای ساخته‌شده از JaySub با پیشوند JaySub- ذخیره می‌شود؛ مجوز نوشتن بر اساس whitelist دقیق پنل‌ها کنترل می‌شود.';
 
         return <<<HTML
 <div class="outbound-page" dir="rtl" data-csrf="{$csrf}">
   <div class="outbound-page-toolbar">
     <div>
       <h2 class="outbound-page-title">مدیریت اوتباند پنل‌های 3x-ui</h2>
-      <p class="muted">ایجاد یک Outbound و ارسال آن به همه یا پنل‌های انتخاب‌شده، با پیش‌نمایش مستقل هر پنل</p>
+      <p class="muted">ایجاد Outbound با پیشوند خودکار JaySub- و ارسال به پنل‌های مجاز پس از پیش‌نمایش مستقل</p>
     </div>
     <button type="button" class="btn btn-primary outbound-create-trigger" id="outbound-add-btn">＋ Outbounds</button>
   </div>

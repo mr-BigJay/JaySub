@@ -135,6 +135,10 @@ final class PanelRoutingService
         }
 
         $split = XrayRoutingRules::splitProtectedRules($parsed['rules']);
+        $fixedEditableCount = max(0, 4 - count($split['protected']));
+        if (!XrayRoutingRules::immutablePrefixMatches($split['editable'], $editableRules, $fixedEditableCount)) {
+            return ['ok' => false, 'error' => 'چهار قانون اول مسیریابی قفل هستند و باید بدون تغییر و با همان ترتیب باقی بمانند'];
+        }
         try {
             $merged = XrayRoutingRules::mergeRulesForSave($split['protected'], $editableRules);
         } catch (\InvalidArgumentException $e) {

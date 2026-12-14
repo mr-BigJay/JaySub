@@ -80,6 +80,19 @@
     }
     return value(id);
   };
+  const normalizeOutboundTag = (raw) => {
+    const tag = String(raw == null ? '' : raw).trim();
+    if (!tag) throw new Error('Tag is required');
+    if (['direct', 'block', 'api'].includes(tag.toLowerCase())) {
+      throw new Error('This tag is reserved by Xray');
+    }
+    if (tag.toLowerCase().startsWith('jaysub-')) {
+      const suffix = tag.slice(7).trim();
+      if (!suffix) throw new Error('Enter a name after JaySub-');
+      return 'JaySub-' + suffix;
+    }
+    return 'JaySub-' + tag;
+  };
 
   const changeSecurity = (next) => {
     security = next;
@@ -114,10 +127,7 @@
 
   const buildBasicOutbound = () => {
     const protocol = value('ob-protocol');
-    const tag = requireField('ob-tag', 'Tag');
-    if (['direct', 'block', 'api'].includes(tag.toLowerCase())) {
-      throw new Error('This tag is reserved by Xray');
-    }
+    const tag = normalizeOutboundTag(requireField('ob-tag', 'Tag'));
     const node = { tag, protocol };
     const sendThrough = value('ob-send-through');
     if (remote() && sendThrough) node.sendThrough = sendThrough;
@@ -251,6 +261,7 @@
     try {
       if (!window.JaySubOutboundImport?.parse) throw new Error('Import parser is unavailable');
       const outbound = window.JaySubOutboundImport.parse(importInput?.value || '');
+      outbound.tag = normalizeOutboundTag(outbound.tag);
       const validated = jsonStringify(outbound);
       validateJson(validated);
       // Commit editor changes only after the entire import has succeeded.
@@ -324,9 +335,12 @@
     report();
     renderResults([]);
     try {
-      const json = activeTab === 'json'
-        ? jsonEditor.value
-        : jsonStringify(buildBasicOutbound());
+      const outbound = activeTab === 'json'
+        ? validateJson(jsonEditor.value)
+        : buildBasicOutbound();
+      outbound.tag = normalizeOutboundTag(outbound.tag);
+      const json = jsonStringify(outbound);
+      if (activeTab === 'json') jsonEditor.value = json;
       validateJson(json);
       // Keep the form open until the fleet preflight/application returns.
       // "Close" is the only unconditional dismissal.

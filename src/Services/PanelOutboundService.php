@@ -59,7 +59,7 @@ final class PanelOutboundService
             'outbounds' => $summaries,
             'template_outbounds' => $template,
             'subscription_outbounds' => $subscription,
-            'persist_enabled' => OutboundSaveGuard::canaryPanelId($config) === $panelId,
+            'persist_enabled' => OutboundSaveGuard::isPanelAllowed($panelId, $config),
         ];
     }
 
@@ -73,8 +73,23 @@ final class PanelOutboundService
         Encryption $encryption,
         array $config,
         ?int $adminId = null,
+        bool $fleetAuthorized = false,
+        ?string $expectedOriginalRaw = null,
+        ?string $preparedBackupFile = null,
     ): array {
-        OutboundSaveGuard::assertPersistAllowed($panelId, $config);
+        if ($fleetAuthorized) {
+            if (!OutboundSaveGuard::isPanelAllowed($panelId, $config)) {
+                throw new \RuntimeException('این پنل در whitelist مجاز Outbound نیست.');
+            }
+        } else {
+            OutboundSaveGuard::assertPersistAllowed($panelId, $config);
+        }
+
+        try {
+            $outbound = OutboundJsonTree::withJaySubTag($outbound);
+        } catch (\InvalidArgumentException $e) {
+            return ['ok' => false, 'error' => $e->getMessage()];
+        }
 
         $err = OutboundJsonTree::validateStructure($outbound);
         if ($err !== null) {
@@ -90,6 +105,10 @@ final class PanelOutboundService
         $snapshot = self::fetchPersistableSnapshot($client);
         if ($snapshot === null) {
             return ['ok' => false, 'error' => 'خواندن xraySetting ناموفق'];
+        }
+        if ($expectedOriginalRaw !== null
+            && !XraySettingJson::configsStructurallyEqual($expectedOriginalRaw, $snapshot['raw'])) {
+            return ['ok' => false, 'error' => 'تنظیمات پنل پس از پیش‌بررسی تغییر کرده؛ عملیات گروهی متوقف شد'];
         }
 
         $tag = OutboundJsonTree::tag($outbound);
@@ -112,7 +131,15 @@ final class PanelOutboundService
         }
 
         try {
-            $backupFile = OutboundBackupService::backupPanelSettings($panelId, $snapshot['raw'], $config);
+            if ($preparedBackupFile !== null) {
+                $backupPath = OutboundBackupService::directory($config) . '/' . $panelId . '/' . $preparedBackupFile;
+                if (!is_file($backupPath)) {
+                    return ['ok' => false, 'error' => 'بک‌آپ آماده‌شده برای پنل پیدا نشد'];
+                }
+                $backupFile = $preparedBackupFile;
+            } else {
+                $backupFile = OutboundBackupService::backupPanelSettings($panelId, $snapshot['raw'], $config);
+            }
             $newRaw = XraySettingOutboundJson::appendOutbound($snapshot['raw'], $outbound);
         } catch (\Throwable $e) {
             return ['ok' => false, 'error' => $e->getMessage()];
@@ -236,6 +263,7 @@ final class PanelOutboundService
         }
 
         $node = OutboundJsonTree::decodeOutboundString($outboundJson);
+        $node = OutboundJsonTree::withJaySubTag($node);
         $structure = OutboundJsonTree::validateStructure($node);
         if ($structure !== null) {
             throw new \InvalidArgumentException($structure);

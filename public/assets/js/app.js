@@ -496,10 +496,19 @@ document.addEventListener('DOMContentLoaded', () => {
     const bulkDirectionWrap = document.getElementById('routing-bulk-direction-wrap');
     const bulkResults = document.getElementById('routing-bulk-results');
     const ruleDialog = document.getElementById('routing-rule-dialog');
+    const swapPreviewButton = document.getElementById('routing-swap-5-6-preview');
+    const swapApplyButton = document.getElementById('routing-swap-5-6-apply');
+    const swapStatus = document.getElementById('routing-swap-5-6-status');
+    const swapResults = document.getElementById('routing-swap-5-6-results');
 
     let panels = [];
     let activePanelId = 0;
     let editableRules = [];
+    let protectedCount = 0;
+    let swapWriteEnabled = false;
+    let swapPanelIds = [];
+    let swapPreviewReady = false;
+    let swapPreviewIds = [];
 
     const statusClass = (p) => {
       const st = (p.connection_status || '').toLowerCase();
@@ -536,16 +545,25 @@ document.addEventListener('DOMContentLoaded', () => {
         row.querySelector('.routing-panel-cb')?.addEventListener('click', (ev) => ev.stopPropagation());
         row.querySelector('.routing-panel-cb')?.addEventListener('change', (ev) => {
           p._checked = ev.target.checked;
+          swapPreviewReady = false;
+          swapPreviewIds = [];
+          if (swapApplyButton) swapApplyButton.disabled = true;
         });
         panelListEl.appendChild(row);
       });
     };
 
-    const ruleActionButtons = (idx) =>
-      `<button type="button" class="btn btn-ghost btn small routing-action-btn" data-move="up" data-idx="${idx}" aria-label="بالا">↑</button>` +
-      `<button type="button" class="btn btn-ghost btn small routing-action-btn" data-move="down" data-idx="${idx}" aria-label="پایین">↓</button>` +
-      `<button type="button" class="btn btn-ghost btn small routing-action-btn" data-edit="${idx}">ویرایش</button>` +
-      `<button type="button" class="btn btn-ghost btn small routing-action-btn" data-del="${idx}">حذف</button>`;
+    const fixedEditableCount = () => Math.max(0, 4 - protectedCount);
+    const ruleActionButtons = (idx) => {
+      const locked = idx < fixedEditableCount();
+      const upLocked = locked || idx === fixedEditableCount();
+      const lockAttr = locked ? ' disabled title="چهار قانون اول قفل هستند"' : '';
+      const upAttr = upLocked ? ' disabled title="جابجایی به اولویت‌های ثابت مجاز نیست"' : '';
+      return `<button type="button" class="btn btn-ghost btn small routing-action-btn" data-move="up" data-idx="${idx}" aria-label="بالا"${upAttr}>↑</button>` +
+        `<button type="button" class="btn btn-ghost btn small routing-action-btn" data-move="down" data-idx="${idx}" aria-label="پایین"${lockAttr}>↓</button>` +
+        `<button type="button" class="btn btn-ghost btn small routing-action-btn" data-edit="${idx}"${lockAttr}>ویرایش</button>` +
+        `<button type="button" class="btn btn-ghost btn small routing-action-btn" data-del="${idx}"${lockAttr}>حذف</button>`;
+    };
 
     const ruleDisplay = (rule) => {
       const domain = Array.isArray(rule.domain) ? rule.domain.join(', ') : rule.domain || '—';
@@ -558,8 +576,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     const handleRuleAction = (btn) => {
       const idx = parseInt(btn.getAttribute('data-idx') || btn.getAttribute('data-edit') || btn.getAttribute('data-del') || '0', 10);
+      if (idx < fixedEditableCount()) return;
       if (btn.hasAttribute('data-move')) {
         const dir = btn.getAttribute('data-move');
+        if (dir === 'up' && idx === fixedEditableCount()) return;
         if (dir === 'up' && idx > 0) {
           const tmp = editableRules[idx - 1];
           editableRules[idx - 1] = editableRules[idx];
@@ -601,7 +621,7 @@ document.addEventListener('DOMContentLoaded', () => {
       }
       editableRules.forEach((rule, idx) => {
         const { domain, ip, inbound, dest, type } = ruleDisplay(rule);
-        const priority = idx + 1;
+        const priority = idx + protectedCount + 1;
         if (rulesBody) {
           const tr = document.createElement('tr');
           tr.innerHTML =
@@ -643,6 +663,7 @@ document.addEventListener('DOMContentLoaded', () => {
             }
             return;
           }
+          protectedCount = Number(data.protected_count || 0);
           editableRules = (data.rules || [])
             .filter((r) => !r.protected)
             .map((r) => r.raw || {});
@@ -750,13 +771,49 @@ document.addEventListener('DOMContentLoaded', () => {
     const renderBulkResults = (rows) => {
       if (!bulkResults) return;
       bulkResults.hidden = false;
-      bulkResults.innerHTML = rows
-        .map(
-          (r) =>
-            `<div class="routing-bulk-row ${r.status}">` +
-            `#${r.panel_id} ${r.panel_name || ''} — ${r.status}: ${r.message || ''}</div>`,
-        )
-        .join('');
+      bulkResults.replaceChildren();
+      rows.forEach((r) => {
+        const line = document.createElement('div');
+        line.className = 'routing-bulk-row ' + String(r.status || '');
+        line.textContent = '#' + String(r.panel_id || '?') + ' ' + String(r.panel_name || '')
+          + ' — ' + String(r.status || 'unknown') + ': ' + String(r.message || '');
+        bulkResults.appendChild(line);
+      });
+    };
+
+    const normalizedPanelIds = (ids) => ids.map(Number).sort((a, b) => a - b);
+    const exactSwapSelection = (ids) => {
+      const selected = normalizedPanelIds(ids);
+      const allowed = normalizedPanelIds(swapPanelIds);
+      return allowed.length === 8 && selected.length === 8
+        && selected.every((id, index) => id === allowed[index]);
+    };
+    const renderSwapResults = (rows) => {
+      if (!swapResults) return;
+      swapResults.hidden = false;
+      swapResults.replaceChildren();
+      const labels = {
+        ready: 'آماده', no_change: 'بدون تغییر', success: 'موفق',
+        rolled_back: 'بازگشت داده شد', failed: 'ناموفق', critical: 'بحرانی',
+        not_started: 'شروع نشد', backup_failed: 'بک‌آپ ناموفق',
+        prefix_mismatch: 'چهار قانون اول متفاوت', connection_failed: 'عدم اتصال',
+        read_failed: 'خطای خواندن', invalid: 'نامعتبر',
+        invalid_config: 'تنظیمات نامعتبر', missing_rules: 'کمبود قانون',
+        invalid_priority: 'اولویت نامعتبر', protected_priority: 'قانون محافظت‌شده',
+        invalid_selection: 'انتخاب نامعتبر',
+      };
+      rows.forEach((r) => {
+        const line = document.createElement('div');
+        line.className = 'routing-bulk-row ' + String(r.status || '');
+        let detail = String(r.message || '');
+        if (r.priority_5_before || r.priority_6_before) {
+          detail += ' | ۵: ' + String(r.priority_5_before || '—')
+            + ' ⇄ ۶: ' + String(r.priority_6_before || '—');
+        }
+        line.textContent = '#' + String(r.panel_id || '?') + ' ' + String(r.panel_name || '')
+          + ' — ' + (labels[r.status] || String(r.status || 'نامشخص')) + ': ' + detail;
+        swapResults.appendChild(line);
+      });
     };
 
     bulkOp?.addEventListener('change', () => {
@@ -790,18 +847,114 @@ document.addEventListener('DOMContentLoaded', () => {
       }).then((res) => renderBulkResults(res.results || []));
     });
 
+    swapPreviewButton?.addEventListener('click', async () => {
+      const panelIds = selectedPanelIds();
+      if (panelIds.length !== 8) {
+        if (swapStatus) swapStatus.textContent = 'برای پیش‌نمایش باید دقیقاً ۸ پنل انتخاب شوند.';
+        if (swapApplyButton) swapApplyButton.disabled = true;
+        return;
+      }
+      if (swapApplyButton) swapApplyButton.disabled = true;
+      if (swapStatus) swapStatus.textContent = 'در حال بررسی هر ۸ پنل و مقایسه چهار قانون اول…';
+      try {
+        const res = await fetchJson('/admin/routing/api/bulk/swap-5-6/preview', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ _csrf: csrf, panel_ids: panelIds }),
+        });
+        renderSwapResults(res.panels || []);
+        swapPreviewReady = !!res.ready && res.ok !== false;
+        swapPreviewIds = swapPreviewReady ? normalizedPanelIds(panelIds) : [];
+        if (swapStatus) swapStatus.textContent = res.message || (res.ready ? 'پیش‌نمایش آماده است.' : 'پیش‌بررسی ناموفق بود.');
+        if (swapApplyButton) {
+          swapApplyButton.disabled = !(swapWriteEnabled && swapPreviewReady && exactSwapSelection(panelIds));
+        }
+      } catch {
+        swapPreviewReady = false;
+        swapPreviewIds = [];
+        if (swapApplyButton) swapApplyButton.disabled = true;
+        if (swapStatus) swapStatus.textContent = 'دریافت پیش‌نمایش ناموفق بود.';
+      }
+    });
+
+    swapApplyButton?.addEventListener('click', async () => {
+      const panelIds = selectedPanelIds();
+      if (!swapWriteEnabled) {
+        if (swapStatus) swapStatus.textContent = 'اعمال قفل است؛ whitelist دقیق ۸ پنل و production_confirmed باید در config.php فعال شود.';
+        return;
+      }
+      if (!exactSwapSelection(panelIds)) {
+        if (swapStatus) swapStatus.textContent = 'برای اعمال باید دقیقاً همان ۸ پنل مجاز انتخاب شوند.';
+        return;
+      }
+      if (!swapPreviewReady || normalizedPanelIds(panelIds).some((id, index) => id !== swapPreviewIds[index])) {
+        if (swapStatus) swapStatus.textContent = 'ابتدا پیش‌نمایش موفق را روی همین ۸ پنل اجرا کنید.';
+        return;
+      }
+      if (!window.confirm('اولویت ۵ و ۶ در هر ۸ پنل جابه‌جا شود؟ قبل از اولین تغییر از هر ۸ پنل بک‌آپ گرفته می‌شود. در صورت شکست، پنل‌های تغییرکرده به نسخه قبلی بازمی‌گردند.')) return;
+      swapApplyButton.disabled = true;
+      if (swapStatus) swapStatus.textContent = 'در حال اعمال گروهی و بررسی سلامت Xray…';
+      try {
+        const res = await fetchJson('/admin/routing/api/bulk/swap-5-6/apply', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ _csrf: csrf, panel_ids: panelIds }),
+        });
+        renderSwapResults(res.results || []);
+        swapPreviewReady = false;
+        swapPreviewIds = [];
+        if (swapApplyButton) swapApplyButton.disabled = true;
+        if (res.ok === false) {
+          if (swapStatus) swapStatus.textContent = res.error || 'اعمال توسط سرور رد شد.';
+          return;
+        }
+        if (swapStatus) {
+          swapStatus.textContent = res.critical
+            ? 'هشدار بحرانی: بازگردانی یکی از پنل‌ها کامل نشد؛ وضعیت بحرانی را بررسی کنید.'
+            : res.rolled_back
+              ? 'عملیات متوقف شد و پنل‌های قبلی با موفقیت به نسخه قبل برگشتند.'
+              : res.stopped
+                ? 'عملیات متوقف شد؛ هیچ تغییر دیگری انجام نشد.'
+                : 'عملیات گروهی پایان یافت. وضعیت هر پنل را بررسی کنید.';
+        }
+        if (activePanelId) loadPanelRules(activePanelId);
+      } catch {
+        swapPreviewReady = false;
+        swapPreviewIds = [];
+        if (swapApplyButton) swapApplyButton.disabled = true;
+        if (swapStatus) swapStatus.textContent = 'اعمال گروهی ناموفق بود؛ وضعیت پنل‌ها را بررسی کنید.';
+      }
+    });
+
     selectAllEl?.addEventListener('change', () => {
       panels.forEach((p) => {
-        p._checked = !!selectAllEl.checked;
+        p._checked = !!selectAllEl.checked
+          && (!swapWriteEnabled || swapPanelIds.includes(Number(p.id)));
       });
+      swapPreviewReady = false;
+      swapPreviewIds = [];
+      if (swapApplyButton) swapApplyButton.disabled = true;
       renderPanelList();
     });
 
     fetchJson('/admin/routing/api/panels')
       .then((res) => {
-        // Default to all connected panels for bulk preview; operators may opt out.
-        panels = (res.panels || []).map((p) => ({ ...p, _checked: true }));
-        if (selectAllEl) selectAllEl.checked = panels.length > 0;
+        swapWriteEnabled = !!res.swap_enabled;
+        swapPanelIds = Array.isArray(res.swap_panel_ids)
+          ? res.swap_panel_ids.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+          : [];
+        const allowed = new Set(swapPanelIds);
+        // When fleet writes are configured, select only the exact approved eight-panel set.
+        panels = (res.panels || []).map((p) => ({
+          ...p,
+          _checked: swapWriteEnabled ? allowed.has(Number(p.id)) : true,
+        }));
+        if (selectAllEl) selectAllEl.checked = panels.length > 0
+          && panels.every((p) => p._checked);
+        if (swapApplyButton) swapApplyButton.disabled = true;
+        if (swapStatus && !swapWriteEnabled) {
+          swapStatus.textContent = 'حالت فقط‌خواندنی: پیش‌نمایش فعال است؛ برای اعمال، routing_persistence را با دقیقاً ۸ شناسه پنل و production_confirmed=true تنظیم کنید.';
+        }
         renderPanelList();
       })
       .catch(() => {
@@ -824,10 +977,18 @@ document.addEventListener('DOMContentLoaded', () => {
     let panels = [];
     let activePanelId = 0;
     let persistEnabled = false;
-    let canaryPanelId = null;
+    let saveMode = 'disabled';
+    let allowedPanelIds = [];
     let createBusy = false;
 
     const selectedPanelIds = () => panels.filter((p) => p._checked).map((p) => Number(p.id));
+    const sortedIds = (ids) => ids.map(Number).sort((a, b) => a - b);
+    const exactAllowedSelection = (ids) => {
+      const selected = sortedIds(ids);
+      const allowed = sortedIds(allowedPanelIds);
+      return allowed.length > 0 && selected.length === allowed.length
+        && selected.every((id, index) => id === allowed[index]);
+    };
     const modal = () => window.JaySubOutboundModal;
     const appendTextCell = (tr, text) => {
       const td = document.createElement('td');
@@ -904,6 +1065,7 @@ document.addEventListener('DOMContentLoaded', () => {
         cb.type = 'checkbox';
         cb.className = 'routing-panel-cb';
         cb.checked = !!p._checked;
+        cb.disabled = persistEnabled && !allowedPanelIds.includes(Number(p.id));
         label.appendChild(cb);
         const meta = document.createElement('div');
         meta.className = 'routing-panel-meta';
@@ -982,7 +1144,10 @@ document.addEventListener('DOMContentLoaded', () => {
 
     byId('outbound-add-btn')?.addEventListener('click', () => modal()?.open());
     selectAllEl?.addEventListener('change', () => {
-      panels.forEach((p) => { p._checked = !!selectAllEl.checked; });
+      panels.forEach((p) => {
+        p._checked = !!selectAllEl.checked
+          && (!persistEnabled || allowedPanelIds.includes(Number(p.id)));
+      });
       renderPanelList();
     });
 
@@ -1029,10 +1194,12 @@ document.addEventListener('DOMContentLoaded', () => {
           });
           return;
         }
-        if (canaryPanelId === null || ids.length !== 1 || ids[0] !== canaryPanelId) {
+        if (!exactAllowedSelection(ids)) {
           modal()?.setState({
             kind: 'warning',
-            message: 'ذخیره فقط برای یک پنل آزمایشی مجاز است. انتخاب پنل‌ها را محدود کنید؛ هیچ تغییری اعمال نشد.',
+            message: saveMode === 'fleet'
+              ? 'در حالت Fleet باید دقیقاً همان ۸ پنل مجاز انتخاب شوند؛ هیچ تغییری اعمال نشد.'
+              : 'ذخیره فقط برای یک پنل آزمایشی (Canary) مجاز است؛ هیچ تغییری اعمال نشد.',
             rows,
           });
           return;
@@ -1078,19 +1245,34 @@ document.addEventListener('DOMContentLoaded', () => {
     fetchJson('/admin/outbounds/api/panels')
       .then((res) => {
         persistEnabled = !!res.persist_enabled;
+        saveMode = String(res.save_mode || 'disabled');
+        allowedPanelIds = Array.isArray(res.allowed_panel_ids)
+          ? res.allowed_panel_ids.map(Number).filter((id) => Number.isInteger(id) && id > 0)
+          : [];
         const candidate = Number(res.canary_panel_id);
-        canaryPanelId = persistEnabled && Number.isInteger(candidate) && candidate > 0
-          ? candidate : null;
-        // In locked mode all panels are selected for preview.
-        // In canary mode ONLY the approved non-production target is selected.
+        // Backward compatibility for older API responses that exposed only canary_panel_id.
+        if (persistEnabled && saveMode === 'disabled'
+            && Number.isInteger(candidate) && candidate > 0) {
+          saveMode = 'canary';
+        }
+        if (saveMode === 'canary' && allowedPanelIds.length === 0
+            && Number.isInteger(candidate) && candidate > 0) {
+          allowedPanelIds = [candidate];
+        }
+        const allowed = new Set(allowedPanelIds);
+        // Locked mode previews all panels. Canary/Fleet modes preselect only the exact allowlist.
         panels = (res.panels || []).map((p) => ({
           ...p, id: Number(p.id),
-          _checked: canaryPanelId === null || Number(p.id) === canaryPanelId,
+          _checked: persistEnabled ? allowed.has(Number(p.id)) : true,
         }));
         const hint = outboundPage.querySelector('.outbound-safety-hint');
-        if (hint && canaryPanelId !== null) {
-          hint.textContent = 'حالت Canary: ذخیره فقط روی پنل آزمایشی #' + canaryPanelId
-            + ' مجاز است؛ ایجاد گروهی روی پنل‌های عملیاتی همچنان قفل است.';
+        if (hint && saveMode === 'canary') {
+          const canaryTarget = allowedPanelIds[0] || candidate;
+          hint.textContent = 'حالت Canary: ذخیره فقط روی پنل آزمایشی #' + canaryTarget + ' مجاز است.';
+        } else if (hint && saveMode === 'fleet') {
+          hint.textContent = 'حالت Fleet: ذخیره فقط روی همان ۸ پنل مجاز انجام می‌شود؛ پیش از هر تغییر، پیش‌نمایش همه پنل‌ها بررسی می‌شود.';
+        } else if (hint) {
+          hint.textContent = 'حالت فقط‌خواندنی: پیش‌نمایش فعال است؛ برای نوشتن باید Canary یا whitelist دقیق ۸ پنل در config.php فعال شود.';
         }
         renderPanelList();
       })

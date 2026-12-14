@@ -49,6 +49,32 @@ final class OutboundJsonTree
         return is_string($p) ? trim($p) : '';
     }
 
+    /** Clone an outbound and enforce the dashboard-owned JaySub- namespace. */
+    public static function withJaySubTag(object $node): object
+    {
+        $copy = self::cloneNode($node);
+        $tag = self::tag($copy);
+        if ($tag === '') {
+            throw new \InvalidArgumentException('فیلد tag الزامی است');
+        }
+        if (XrayOutbounds::isProtectedTag($tag)) {
+            throw new \InvalidArgumentException('استفاده از Tag سیستمی Xray مجاز نیست');
+        }
+
+        $prefix = 'JaySub-';
+        if (strncasecmp($tag, $prefix, strlen($prefix)) === 0) {
+            $suffix = trim(substr($tag, strlen($prefix)));
+            if ($suffix === '') {
+                throw new \InvalidArgumentException('بعد از پیشوند JaySub- باید نام اوتباند وارد شود');
+            }
+            $copy->tag = $prefix . $suffix;
+        } else {
+            $copy->tag = $prefix . $tag;
+        }
+
+        return $copy;
+    }
+
     public static function fingerprint(object $node): string
     {
         $json = json_encode($node, JSON_UNESCAPED_UNICODE | JSON_UNESCAPED_SLASHES);

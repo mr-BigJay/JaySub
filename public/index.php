@@ -1597,6 +1597,8 @@ if ($uri === '/admin/routing/api/panels' && $method === 'GET') {
     Response::json([
         'ok' => true,
         'panels' => PanelRoutingService::listPanelsSummary($config),
+        'swap_enabled' => \App\Services\RoutingSaveGuard::fleetSwapEnabled($config),
+        'swap_panel_ids' => \App\Services\RoutingSaveGuard::fleetPanelIds($config),
     ]);
 }
 
@@ -1631,6 +1633,41 @@ if (preg_match('#^/admin/routing/api/panel/(\d+)/rules$#', $uri, $m) && $method 
         AuthService::adminId(),
     );
     Response::json($result, ($result['ok'] ?? false) ? 200 : 502);
+}
+
+if ($uri === '/admin/routing/api/bulk/swap-5-6/preview' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    $panelIds = $payload['panel_ids'] ?? [];
+    if (!is_array($panelIds)) {
+        Response::json(['ok' => false, 'error' => 'panel_ids باید آرایه باشد'], 400);
+    }
+    $preview = \App\Services\RoutingPrioritySwapService::preview(
+        $panelIds,
+        app_encryption($config),
+        $config,
+    );
+    Response::json(['ok' => true] + $preview);
+}
+
+if ($uri === '/admin/routing/api/bulk/swap-5-6/apply' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    $panelIds = $payload['panel_ids'] ?? [];
+    if (!is_array($panelIds)) {
+        Response::json(['ok' => false, 'error' => 'panel_ids باید آرایه باشد'], 400);
+    }
+    try {
+        $applied = \App\Services\RoutingPrioritySwapService::apply(
+            $panelIds,
+            app_encryption($config),
+            $config,
+            AuthService::adminId(),
+        );
+    } catch (\RuntimeException $e) {
+        Response::json(['ok' => false, 'error' => $e->getMessage()], 403);
+    }
+    Response::json(['ok' => true] + $applied);
 }
 
 if ($uri === '/admin/routing/api/bulk/preview' && $method === 'POST') {
@@ -1686,9 +1723,10 @@ if ($uri === '/admin/outbounds/api/panels' && $method === 'GET') {
     Response::json([
         'ok' => true,
         'panels' => PanelRoutingService::listPanelsSummary($config),
-        'persist_enabled' => \App\Services\OutboundSaveGuard::canaryPanelId($config) !== null,
-        'save_mode' => \App\Services\OutboundSaveGuard::canaryPanelId($config) !== null ? 'canary' : 'disabled',
+        'persist_enabled' => \App\Services\OutboundSaveGuard::isEnabled($config),
+        'save_mode' => \App\Services\OutboundSaveGuard::mode($config),
         'canary_panel_id' => \App\Services\OutboundSaveGuard::canaryPanelId($config),
+        'allowed_panel_ids' => \App\Services\OutboundSaveGuard::allowedPanelIds($config),
     ]);
 }
 

@@ -45,8 +45,12 @@
     const candidate = text(remark || protocol + '-' + host)
       .replace(/[^a-zA-Z0-9_.-]+/g, '-').replace(/^-+|-+$/g, '').slice(0, 100);
     const tag = candidate || 'import-' + protocol;
-    if (['direct', 'block', 'api'].includes(tag.toLowerCase())) return 'import-' + tag;
-    return tag;
+    const safeTag = ['direct', 'block', 'api'].includes(tag.toLowerCase()) ? 'import-' + tag : tag;
+    if (safeTag.toLowerCase().startsWith('jaysub-')) {
+      const suffix = safeTag.slice(7).trim();
+      return 'JaySub-' + (suffix || 'import-' + protocol);
+    }
+    return 'JaySub-' + safeTag;
   };
   const hostOf = (url) => required(url.hostname.replace(/^\[|\]$/g, ''), 'Address');
 
