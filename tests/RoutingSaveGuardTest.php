@@ -46,4 +46,47 @@ final class RoutingSaveGuardTest extends TestCase
         $config['routing_persistence']['production_confirmed'] = false;
         self::assertSame([], RoutingSaveGuard::fleetPanelIds($config));
     }
+
+    public function testSingleEditorIsExplicitAndIndependent(): void
+    {
+        self::assertFalse(RoutingSaveGuard::singlePanelAllowed(1, []));
+        $config=['routing_single_editor'=>['enabled'=>true,'panel_ids'=>[1,2]]];
+        self::assertTrue(RoutingSaveGuard::singlePanelAllowed(1,$config));
+        self::assertFalse(RoutingSaveGuard::singlePanelAllowed(3,$config));
+        self::assertFalse(RoutingSaveGuard::fleetSwapEnabled($config));
+        self::assertFalse(RoutingSaveGuard::singlePanelAllowed(1,['routing_single_editor'=>['enabled'=>true,'panel_ids'=>'bad']]));
+    }
+
+    private function draftFixture(): string
+    {
+        return '{"routing":{"rules":[{"type":"field","outboundTag":"api","inboundTag":["api"]},{"type":"field","outboundTag":"blocked"},{"type":"field","outboundTag":"blocked","protocol":["bittorrent"]},{"type":"field","outboundTag":"direct","ip":["geoip:ir"]},{"type":"field","outboundTag":"A","attrs":{}},{"type":"field","outboundTag":"B"}]},"outbounds":[{"tag":"A","settings":{}},{"tag":"B"}]}';
+    }
+
+    public function testDraftReorderAndCreatePreserveOriginalNodes(): void
+    {
+        $raw=$this->draftFixture();
+        $draft=array_map(static fn($i)=>['index'=>$i],[0,1,2,3,5,4]);
+        $draft[]=['json'=>'{"type":"field","outboundTag":"B","domain":["example.org"]}'];
+        $next=\App\Services\PanelRoutingService::buildDraftConfig($raw,$draft);
+        $root=json_decode($next);
+        self::assertSame('B',$root->routing->rules[4]->outboundTag);
+        self::assertSame('A',$root->routing->rules[5]->outboundTag);
+        self::assertInstanceOf(\stdClass::class,$root->routing->rules[5]->attrs);
+        self::assertSame(['example.org'],$root->routing->rules[6]->domain);
+        self::assertNull(\App\Xui\XraySettingJson::assertPreservedOutsideRoutingRules($raw,$next));
+    }
+
+    public function testDraftRejectsFixedRuleMovement(): void
+    {
+        $this->expectException(\InvalidArgumentException::class);
+        \App\Services\PanelRoutingService::buildDraftConfig($this->draftFixture(),array_map(static fn($i)=>['index'=>$i],[0,1,3,2,4,5]));
+    }
+
+    public function testDraftRejectsProtectedNewRule(): void
+    {
+        $draft=array_map(static fn($i)=>['index'=>$i],range(0,5));
+        $draft[]=['json'=>'{"type":"field","outboundTag":"api","inboundTag":["api"]}'];
+        $this->expectException(\InvalidArgumentException::class);
+        \App\Services\PanelRoutingService::buildDraftConfig($this->draftFixture(),$draft);
+    }
 }
