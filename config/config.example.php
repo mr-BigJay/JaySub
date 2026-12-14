@@ -35,12 +35,12 @@ return [
         /** PHP CLI for migration/cron (not php-fpm). Example: /usr/bin/php8.3 */
         'php_cli' => '/usr/bin/php8.3',
     ],
-    // Keep writes disabled until the exact eight production panel IDs are reviewed.
+    // Keep writes disabled until the approved production panel IDs are reviewed.
     'outbound_persistence' => [
-        'mode' => 'disabled', // disabled | canary | fleet
+        'mode' => 'disabled', // disabled | canary | fleet | selected
         'nonproduction_confirmed' => false,
         'production_confirmed' => false,
-        'panel_ids' => [], // Fleet mode requires exactly 8 unique panel IDs.
+        'panel_ids' => [], // Fleet requires 8; selected permits any nonempty subset of up to 8 approved IDs.
     ],
     'routing_persistence' => [
         'mode' => 'disabled', // disabled | fleet
