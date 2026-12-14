@@ -553,7 +553,7 @@ document.addEventListener('DOMContentLoaded', () => {
       dialog.showModal();
     };
     const renderEditor=()=>{
-      if(!draft)draft=single().rules.map((r,index)=>({index,raw:r.raw,protected:r.protected}));
+      if(!draft)draft=single().rules.map((r,index)=>({index,raw:r.raw_json?JSON.parse(r.raw_json):r.raw,protected:r.protected}));
       status.textContent=(dirty?'تغییرات ذخیره نشده — ':'')+draft.length+' قانون · چهار قانون اول و API/Metrics قفل';
       draft.forEach((item,i)=>{
         const card=node('article','rm-rule'+([4,5].includes(i)?' rm-focus':''));card.dataset.ruleIndex=String(i);
