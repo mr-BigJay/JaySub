@@ -1726,86 +1726,35 @@ HTML;
         $csrf = htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8');
 
         return <<<HTML
-<div class="routing-page" dir="rtl" data-csrf="{$csrf}">
-  <p class="muted routing-intro">مدیریت <code>routing.rules</code> پنل‌های 3x-ui — اولویت‌های ۱ تا ۴ ثابت می‌مانند؛ تعویض اولویت ۵ و ۶ فقط پس از پیش‌بررسی و بک‌آپ همه ۸ پنل انجام می‌شود.</p>
-  <div class="routing-grid">
-    <section class="card routing-panels-card">
-      <div class="routing-panels-head">
-        <h2 class="card-title">پنل‌ها</h2>
-        <label class="routing-select-all"><input type="checkbox" id="routing-select-all" /> انتخاب همه</label>
-      </div>
-      <div id="routing-panel-list" class="routing-panel-list muted">در حال بارگذاری…</div>
-    </section>
-    <section class="card routing-editor-card">
-      <h2 class="card-title">قوانین پنل انتخاب‌شده</h2>
-      <div id="routing-editor-status" class="muted">یک پنل را برای ویرایش انتخاب کنید.</div>
-      <div id="routing-rules-wrap" class="routing-rules-wrap" hidden>
-        <div class="routing-toolbar">
-          <button type="button" class="btn btn-primary btn small routing-toolbar-btn" id="routing-add-rule">+ قانون</button>
-          <button type="button" class="btn btn-secondary btn small routing-toolbar-btn" id="routing-save-rules">ذخیره در 3x-ui</button>
-        </div>
-        <div class="routing-rules-desktop table-scroll">
-          <table class="data-table routing-rules-table">
-            <thead><tr><th>#</th><th>نوع</th><th>دامنه</th><th>IP</th><th>Inbound</th><th>مقصد</th><th></th></tr></thead>
-            <tbody id="routing-rules-body"></tbody>
-          </table>
-        </div>
-        <div id="routing-rules-cards" class="routing-rules-mobile" hidden></div>
-      </div>
-    </section>
-  </div>
-  <section class="card routing-bulk-card">
-    <h2 class="card-title">مدیریت گروهی</h2>
-    <div class="routing-priority-swap">
-      <p class="muted">تعویض خروجی بین اولویت ۵ و ۶ در هر ۸ پنل. قوانین ۱ تا ۴ باید در همه پنل‌ها دقیقاً یکسان باشند و در این عملیات تغییر نمی‌کنند.</p>
-      <div class="routing-bulk-actions">
-        <button type="button" class="btn btn-secondary" id="routing-swap-5-6-preview">پیش‌نمایش تعویض ۵ و ۶</button>
-        <button type="button" class="btn btn-primary" id="routing-swap-5-6-apply" disabled>اعمال روی ۸ پنل</button>
-      </div>
-      <p id="routing-swap-5-6-status" class="muted">ابتدا پیش‌نمایش را اجرا کنید. اعمال گروهی فقط با whitelist دقیق ۸ پنل فعال می‌شود.</p>
-      <div id="routing-swap-5-6-results" class="routing-bulk-results" hidden></div>
-    </div>
-    <div class="routing-bulk-form stack">
-      <label>عملیات
-        <select id="routing-bulk-op" class="input">
-          <option value="add">افزودن قانون</option>
-          <option value="remove">حذف قانون (با معیار)</option>
-          <option value="move">تغییر اولویت</option>
-        </select>
-      </label>
-      <div class="routing-bulk-fields grid-2">
-        <label>دامنه <input type="text" id="routing-bulk-domain" class="input" placeholder="example.com" /></label>
-        <label>IP <input type="text" id="routing-bulk-ip" class="input" placeholder="geoip:private" /></label>
-        <label>Inbound Tag <input type="text" id="routing-bulk-inbound" class="input" /></label>
-        <label>Outbound Tag <input type="text" id="routing-bulk-outbound" class="input" /></label>
-        <label>Balancer Tag <input type="text" id="routing-bulk-balancer" class="input" /></label>
-        <label id="routing-bulk-direction-wrap" hidden>جهت
-          <select id="routing-bulk-direction" class="input"><option value="up">بالا</option><option value="down">پایین</option></select>
-        </label>
-      </div>
-      <div class="routing-bulk-actions">
-        <button type="button" class="btn btn-secondary" id="routing-bulk-preview">پیش‌نمایش</button>
-        <button type="button" class="btn btn-primary" id="routing-bulk-apply">اعمال روی پنل‌های انتخاب‌شده</button>
-      </div>
-    </div>
-    <div id="routing-bulk-results" class="routing-bulk-results" hidden></div>
+<div class="routing-page routing-modern" dir="rtl" data-csrf="{$csrf}">
+  <section class="rm-hero">
+    <div><span class="rm-eyebrow">JAYSUB / ROUTING</span><h2>مدیریت مسیریابی</h2><p class="muted">قوانین واقعی پنل‌ها را در یک نمای مشترک بررسی کنید.</p></div>
+    <button type="button" class="btn btn-secondary" id="rm-refresh">↻ بروزرسانی</button>
   </section>
-  <dialog id="routing-rule-dialog" class="routing-dialog">
-    <form method="dialog" class="stack" id="routing-rule-form">
-      <h3 class="card-title">قانون مسیریابی</h3>
-      <input type="hidden" id="routing-rule-index" value="" />
-      <label>نوع <input class="input" id="routing-rule-type" value="field" /></label>
-      <label>دامنه (با کاما) <input class="input" id="routing-rule-domain" /></label>
-      <label>IP (با کاما) <input class="input" id="routing-rule-ip" /></label>
-      <label>Inbound (با کاما) <input class="input" id="routing-rule-inbound" /></label>
-      <label>Outbound Tag <input class="input" id="routing-rule-outbound" /></label>
-      <label>Balancer Tag <input class="input" id="routing-rule-balancer" /></label>
-      <div class="routing-dialog-actions">
-        <button type="submit" class="btn btn-primary" value="save">ذخیره در لیست</button>
-        <button type="button" class="btn btn-secondary" data-close-routing-dialog>انصراف</button>
-      </div>
-    </form>
-  </dialog>
+  <div class="rm-stats">
+    <div><span>پنل‌ها</span><strong id="rm-total">—</strong></div>
+    <div><span>انتخاب‌شده</span><strong id="rm-selected">—</strong></div>
+    <div><span>خواندن موفق</span><strong id="rm-loaded">—</strong></div>
+  </div>
+  <section class="card rm-section">
+    <div class="rm-section-head"><div><h3>پنل‌ها</h3><p class="muted">برای مقایسه، پنل‌های موردنظر را انتخاب کنید.</p></div><label class="rm-select-all"><input type="checkbox" id="routing-select-all" /> انتخاب همه</label></div>
+    <div id="routing-panel-list" class="rm-panel-grid" aria-live="polite">در حال بارگذاری…</div>
+  </section>
+  <section class="card rm-section">
+    <div class="rm-section-head"><div><h3>قوانین مسیریابی</h3><p id="routing-editor-status" class="muted" aria-live="polite">در حال دریافت اطلاعات…</p></div><span class="rm-pill">نمای تجمیعی</span></div>
+    <div id="rm-errors" role="status" hidden></div>
+    <div id="rm-rules" class="rm-rules" aria-live="polite"></div>
+  </section>
+  <section class="card rm-section rm-operation">
+    <div class="rm-section-head"><div><h3>تعویض گروهی اولویت ۵ و ۶</h3><p class="muted">چهار قانون اول هر پنل محفوظ می‌مانند. تعویض ساده لزوماً خروجی همه پنل‌ها را یکسان نمی‌کند.</p></div><span id="rm-write-mode" class="rm-pill">فقط خواندنی</span></div>
+    <p id="routing-swap-5-6-status" class="muted" role="status">ابتدا پیش‌نمایش را اجرا کنید.</p>
+    <div id="routing-swap-5-6-results" class="rm-results" hidden></div>
+    <div class="rm-actions">
+      <button type="button" class="btn btn-secondary" id="routing-swap-5-6-preview" disabled>پیش‌نمایش تعویض</button>
+      <button type="button" class="btn btn-primary" id="routing-swap-5-6-apply" disabled>اعمال روی ۸ پنل</button>
+    </div>
+    <p class="muted rm-footnote">ویرایش عمومی قوانین در این نسخه غیرفعال است.</p>
+  </section>
 </div>
 HTML;
     }
