@@ -13,20 +13,21 @@ final class DashboardService
     public static function adminSummary(): array
     {
         $pdo = Database::pdo();
-        $customers = (int) $pdo->query('SELECT COUNT(*) FROM customers')->fetchColumn();
-        $active = (int) $pdo->query(
-            "SELECT COUNT(*) FROM customers WHERE is_active = 1 AND service_status = 'active'"
-        )->fetchColumn();
+        $customerCounts = $pdo->query(
+            "SELECT COUNT(*) AS customers, COALESCE(SUM(is_active = 1 AND service_status = 'active'),0) AS active FROM customers"
+        )->fetch();
+        $customers = (int) $customerCounts['customers'];
+        $active = (int) $customerCounts['active'];
         $services = (int) $pdo->query(
             "SELECT COUNT(*) FROM subscriptions WHERE status IN ('active', 'exhausted')"
         )->fetchColumn();
-        $panelsConnected = (int) $pdo->query(
-            "SELECT COUNT(*) FROM vpn_panels WHERE connection_status = 'connected'"
-        )->fetchColumn();
-        $totalTraffic = (int) $pdo->query(
-            'SELECT COALESCE(SUM(CAST(xui_inbound_up AS UNSIGNED) + CAST(xui_inbound_down AS UNSIGNED)), 0)
-             FROM vpn_panels WHERE is_active = 1'
-        )->fetchColumn();
+        $panelCounts = $pdo->query(
+            "SELECT COALESCE(SUM(connection_status = 'connected'),0) AS connected,
+             COALESCE(SUM(CASE WHEN is_active=1 THEN CAST(xui_inbound_up AS UNSIGNED) + CAST(xui_inbound_down AS UNSIGNED) ELSE 0 END),0) AS traffic
+             FROM vpn_panels"
+        )->fetch();
+        $panelsConnected = (int) $panelCounts['connected'];
+        $totalTraffic = (int) $panelCounts['traffic'];
 
         return [
             'customers' => $customers,
@@ -38,9 +39,9 @@ final class DashboardService
     }
 
     /** @return array{today:int,week:int,month:int,total:int} */
-    public static function trafficPeriods(): array
+    public static function trafficPeriods(?int $total = null): array
     {
-        $total = self::adminSummary()['total_traffic'];
+        $total ??= self::adminSummary()['total_traffic'];
 
         $dayStart = Format::tehranNow()->setTime(0, 0, 0);
 
@@ -111,23 +112,17 @@ final class DashboardService
     private static function trafficSeriesBetween(\DateTimeImmutable $first, \DateTimeImmutable $last): array
     {
         $sql = <<<'SQL'
-SELECT subscription_id, total_bytes, UNIX_TIMESTAMP(recorded_at) AS recorded_ts, id
-FROM traffic_snapshots
-WHERE recorded_at >= FROM_UNIXTIME(:since)
+SELECT t.subscription_id, t.total_bytes, UNIX_TIMESTAMP(t.recorded_at) AS recorded_ts, t.id
+FROM traffic_snapshots t
+WHERE t.recorded_at >= FROM_UNIXTIME(:since)
 UNION ALL
 SELECT b.subscription_id, b.total_bytes, UNIX_TIMESTAMP(b.recorded_at) AS recorded_ts, b.id
-FROM traffic_snapshots b
-INNER JOIN (
-    SELECT MAX(t.id) AS baseline_id
-    FROM traffic_snapshots t
-    INNER JOIN (
-        SELECT subscription_id, MAX(recorded_at) AS latest_at
-        FROM traffic_snapshots
-        WHERE recorded_at < FROM_UNIXTIME(:before)
-        GROUP BY subscription_id
-    ) latest ON latest.subscription_id = t.subscription_id AND latest.latest_at = t.recorded_at
-    GROUP BY t.subscription_id
-) baselines ON baselines.baseline_id = b.id
+FROM subscriptions s
+INNER JOIN traffic_snapshots b ON b.id = (
+    SELECT t.id FROM traffic_snapshots t
+    WHERE t.subscription_id = s.id AND t.recorded_at < FROM_UNIXTIME(:before)
+    ORDER BY t.recorded_at DESC, t.id DESC LIMIT 1
+)
 ORDER BY subscription_id, recorded_ts, id
 SQL;
         $stmt = Database::pdo()->prepare($sql);
@@ -135,7 +130,64 @@ SQL;
         $stmt->bindValue(':before', $first->getTimestamp(), \PDO::PARAM_INT);
         $stmt->execute();
 
-        return TrafficDailySeries::aggregate($stmt->fetchAll(), $first, $last);
+        // The database already orders by subscription, time and ID. Avoid a
+        // second PHP sort and materializing a second array of all samples.
+        $rows = (static function () use ($stmt): \Generator {
+            while (($row = $stmt->fetch()) !== false) yield $row;
+        })();
+        return TrafficDailySeries::aggregateOrdered($rows, $first, $last);
+    }
+
+    /** Cache expensive dashboard-only aggregates for one short worker interval.
+     * A nonblocking lock avoids a burst of simultaneous scans. No history is deleted.
+     * @return array<string,mixed>|null null means another request is computing the first result.
+     */
+    public static function cachedDashboardTraffic(array $config): ?array
+    {
+        $storage = (string) ($config['paths']['storage'] ?? dirname(__DIR__,2).'/storage');
+        $dir = $storage . '/cache';
+        if (!is_dir($dir) && !@mkdir($dir, 0750, true) && !is_dir($dir)) {
+            return self::computeDashboardTraffic();
+        }
+        // Scope by database identity and Tehran day; never share a previous day's counters.
+        $key = hash('sha256', json_encode([$config['database']['host'] ?? '',$config['database']['port'] ?? 3306,$config['database']['name'] ?? '',Format::tehranNow()->format('Y-m-d')], JSON_THROW_ON_ERROR));
+        // One file per installation, not one persistent file per day.
+        $file = $dir . '/dashboard-traffic-v1.json';
+        $read = static function () use ($file,$key): ?array {
+            $raw = @file_get_contents($file);
+            $data = is_string($raw) ? json_decode($raw,true) : null;
+            return is_array($data) && ($data['key'] ?? '') === $key && isset($data['generated_at'],$data['periods'],$data['chart'])
+                ? $data : null;
+        };
+        $cached = $read();
+        if ($cached !== null && time()-(int)$cached['generated_at'] <= 45) return $cached;
+        $lock = @fopen($file.'.lock','c');
+        if ($lock === false) return self::computeDashboardTraffic();
+        if (!flock($lock,LOCK_EX|LOCK_NB)) {
+            fclose($lock);
+            return $cached !== null && time()-(int)$cached['generated_at']<=300 ? $cached : null;
+        }
+        try {
+            $cached = $read();
+            if ($cached !== null && time()-(int)$cached['generated_at']<=45) return $cached;
+            $data = self::computeDashboardTraffic();
+            $data['key']=$key;
+            $tmp = @tempnam($dir,'dashboard-');
+            if ($tmp !== false) {
+                try {
+                    if (@file_put_contents($tmp,json_encode($data,JSON_THROW_ON_ERROR|JSON_UNESCAPED_UNICODE)) !== false) {
+                        @chmod($tmp,0640);
+                        @rename($tmp,$file);
+                    }
+                } finally { if (is_file($tmp)) @unlink($tmp); }
+            }
+            return $data;
+        } finally { flock($lock,LOCK_UN); fclose($lock); }
+    }
+
+    private static function computeDashboardTraffic(): array
+    {
+        return ['periods'=>self::trafficPeriods(0),'chart'=>self::trafficChartLastDays(7),'generated_at'=>time()];
     }
 
     /** @return list<array<string, mixed>> */

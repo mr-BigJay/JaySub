@@ -23,6 +23,43 @@ document.addEventListener('DOMContentLoaded', () => {
       // PHP renders an Asia/Tehran timestamp as the no-JavaScript fallback.
     }
   }
+  const dashboardTraffic = document.querySelector('[data-dashboard-traffic]');
+  if (dashboardTraffic) {
+    const status = dashboardTraffic.querySelector('[data-dashboard-status]');
+    const chart = dashboardTraffic.querySelector('[data-dashboard-chart]');
+    const retry = dashboardTraffic.querySelector('[data-dashboard-retry]');
+    let busy = false;
+    const loadTraffic = async (attempt = 0) => {
+      if (busy) return;
+      busy = true;
+      if(retry)retry.hidden=true;
+      if(status)status.textContent='در حال دریافت آمار مصرف…';
+      try {
+        const response = await fetch(dashboardTraffic.dataset.dashboardTraffic,{credentials:'same-origin',cache:'no-store'});
+        const data = await response.json();
+        if(response.status===503 && data.busy && attempt<5){
+          busy=false;
+          window.setTimeout(()=>loadTraffic(attempt+1),2000);
+          return;
+        }
+        if(!response.ok||!data.ok)throw Error(data.error||'خطا در خواندن آمار');
+        dashboardTraffic.querySelectorAll('[data-dashboard-period]').forEach(el=>{
+          el.textContent=data.periods?.[el.dataset.dashboardPeriod]??'—';
+        });
+        if(chart)chart.innerHTML=data.chart_html;
+        if(status){
+          const stamp=new Date(data.generated_at*1000);
+          status.textContent='آخرین محاسبه: '+stamp.toLocaleTimeString('fa-IR',{timeZone:'Asia/Tehran',hour:'2-digit',minute:'2-digit',second:'2-digit'});
+        }
+      }catch(e){
+        if(status)status.textContent=e.message||'خواندن آمار مصرف ناموفق بود';
+        if(retry)retry.hidden=false;
+      }finally{busy=false;}
+    };
+    retry?.addEventListener('click',()=>loadTraffic());
+    loadTraffic();
+  }
+
   const bars = document.querySelectorAll('[data-progress]');
   bars.forEach((el) => {
     const pct = parseFloat(el.getAttribute('data-progress') || '0');

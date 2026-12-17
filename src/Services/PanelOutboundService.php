@@ -25,7 +25,7 @@ final class PanelOutboundService
             return ['ok' => false, 'error' => 'پنل یافت نشد'];
         }
 
-        $client = PanelRoutingService::clientForPanel($panel, $encryption);
+        $client = PanelRoutingService::clientForPanel($panel, $encryption, 12);
         $status = $client->getServerStatus();
         $connectionOk = (bool) ($status['ok'] ?? false);
 

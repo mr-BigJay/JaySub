@@ -127,4 +127,30 @@ final class TrafficDailySeriesTest extends TestCase
         self::assertStringContainsString('aria-label=', $html);
         self::assertStringContainsString('10/31', $html);
     }
+
+    public function testOrderedIterableMatchesOriginalAggregation(): void
+    {
+        $rows=[
+            $this->sample(2,100,'2026-10-30 23:59:00',1),
+            $this->sample(2,180,'2026-10-31 00:01:00',2),
+            $this->sample(2,200,'2026-10-31 00:02:00',3),
+            $this->sample(10,30,'2026-10-31 00:01:00',4),
+            $this->sample(10,40,'2026-10-31 00:02:00',5),
+        ];
+        $first=$this->tehran('2026-10-30');$last=$this->tehran('2026-10-31');
+        $stream=(static function () use ($rows): \Generator { yield from $rows; })();
+        self::assertSame(TrafficDailySeries::aggregate(array_reverse($rows),$first,$last),TrafficDailySeries::aggregateOrdered($stream,$first,$last));
+    }
+
+    public function testDashboardShellShowsUnknownTrafficUntilDataArrives(): void
+    {
+        $summary=['customers'=>10,'active'=>8,'services'=>8,'panels_connected'=>8,'total_traffic'=>1024];
+        $html=Layout::adminDashboardPage($summary);
+        self::assertStringContainsString('data-dashboard-traffic="/admin/dashboard/api/traffic"',$html);
+        self::assertStringContainsString('data-dashboard-period="today">—',$html);
+        self::assertStringContainsString('data-dashboard-retry',$html);
+        $full=Layout::adminDashboardPage($summary,['today'=>100,'week'=>200,'month'=>300,'total'=>1024],[]);
+        self::assertStringNotContainsString('data-dashboard-traffic=',$full);
+        self::assertStringNotContainsString('data-dashboard-period="today">—',$full);
+    }
 }

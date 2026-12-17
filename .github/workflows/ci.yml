@@ -38,7 +38,8 @@ jobs:
             tests/OutboundSaveGuardTest.php \
             tests/OutboundJsonTreeTest.php \
             tests/RoutingSaveGuardTest.php \
-            tests/XrayRoutingRulesTest.php; do
+            tests/XrayRoutingRulesTest.php \
+            tests/TrafficDailySeriesTest.php; do
             phpunit --configuration phpunit.xml "$test"
           done
 

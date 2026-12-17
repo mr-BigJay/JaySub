@@ -520,13 +520,38 @@ if ($uri === '/admin/logout') {
 
 if ($uri === '/admin/dashboard' && $method === 'GET') {
     requireAdmin();
+    session_write_close();
+    $started = hrtime(true);
     $summary = DashboardService::adminSummary();
-    $periods = DashboardService::trafficPeriods();
-    // Dates and labels are already normalized by TrafficDailySeries.
-    $chart = DashboardService::trafficChartLastDays(7);
+    $periods = null;
+    $chart = null;
+    // Explicit no-JavaScript fallback; normal navigation is never blocked by history.
+    if (($_GET['full'] ?? '') === '1') {
+        $periods = DashboardService::trafficPeriods($summary['total_traffic']);
+        $chart = DashboardService::trafficChartLastDays(7);
+    }
+    header('Server-Timing: dashboard;dur=' . round((hrtime(true)-$started)/1e6, 1));
+    adminPage('داشبورد', 'dashboard', Layout::adminDashboardPage($summary,$periods,$chart));
+}
 
-    $body = Layout::adminDashboardPage($summary, $periods, $chart);
-    adminPage('داشبورد', 'dashboard', $body);
+if ($uri === '/admin/dashboard/api/traffic' && $method === 'GET') {
+    if (AuthService::adminId() === null) Response::json(['ok'=>false,'error'=>'نشست منقضی شده است'],401);
+    session_write_close();
+    header('Cache-Control: no-store');
+    $started=hrtime(true);
+    try {
+        $data=DashboardService::cachedDashboardTraffic($config);
+        if ($data===null) Response::json(['ok'=>false,'busy'=>true,'error'=>'آمار در حال محاسبه است'],503);
+        $periods=[];
+        foreach (['today','week','month'] as $key) $periods[$key]=Format::bytesAuto((float)$data['periods'][$key]);
+        header('Server-Timing: traffic;dur=' . round((hrtime(true)-$started)/1e6,1));
+        Response::json(['ok'=>true,'periods'=>$periods,
+            'chart_html'=>str_replace('class="traffic-chart"','class="traffic-chart admin-dash-chart"',Layout::barChart($data['chart'])),
+            'generated_at'=>(int)$data['generated_at']]);
+    } catch (\Throwable $e) {
+        error_log('JaySub dashboard traffic: '.$e->getMessage());
+        Response::json(['ok'=>false,'error'=>'خواندن آمار مصرف ناموفق بود'],502);
+    }
 }
 
 if ($uri === '/admin/panels' && $method === 'GET') {
@@ -1604,6 +1629,7 @@ if ($uri === '/admin/routing/api/panels' && $method === 'GET') {
 
 if (preg_match('#^/admin/routing/api/panel/(\d+)/rules$#', $uri, $m) && $method === 'GET') {
     requireAdmin();
+    session_write_close();
     $pid = (int) $m[1];
     $encryption = app_encryption($config);
     $state = PanelRoutingService::fetchPanelRouting($pid, $encryption, $config);
@@ -1658,6 +1684,7 @@ if ($uri === '/admin/routing/api/selected/rules/save' && $method === 'POST') {
 if ($uri === '/admin/routing/api/bulk/swap-5-6/preview' && $method === 'POST') {
     requireAdmin();
     $payload = requireCsrfJson();
+    session_write_close();
     $panelIds = $payload['panel_ids'] ?? [];
     if (!is_array($panelIds)) {
         Response::json(['ok' => false, 'error' => 'panel_ids باید آرایه باشد'], 400);
@@ -1693,6 +1720,7 @@ if ($uri === '/admin/routing/api/bulk/swap-5-6/apply' && $method === 'POST') {
 if ($uri === '/admin/routing/api/bulk/preview' && $method === 'POST') {
     requireAdmin();
     $payload = requireCsrfJson();
+    session_write_close();
     $panelIds = $payload['panel_ids'] ?? [];
     if (!is_array($panelIds) || $panelIds === []) {
         Response::json(['ok' => false, 'error' => 'حداقل یک پنل انتخاب کنید'], 400);
@@ -1752,6 +1780,7 @@ if ($uri === '/admin/outbounds/api/panels' && $method === 'GET') {
 
 if (preg_match('#^/admin/outbounds/api/panel/(\d+)/outbounds$#', $uri, $m) && $method === 'GET') {
     requireAdmin();
+    session_write_close();
     $pid = (int) $m[1];
     $encryption = app_encryption($config);
     $state = PanelOutboundService::fetchPanelOutbounds($pid, $encryption, $config);
@@ -1790,6 +1819,7 @@ if (preg_match('#^/admin/outbounds/api/panel/(\d+)/outbounds$#', $uri, $m) && $m
 if ($uri === '/admin/outbounds/api/bulk/preview' && $method === 'POST') {
     requireAdmin();
     $payload = requireCsrfJson();
+    session_write_close();
     $sourceId = (int) ($payload['source_panel_id'] ?? 0);
     $tag = (string) ($payload['source_tag'] ?? '');
     $panelIds = $payload['panel_ids'] ?? [];
@@ -1829,6 +1859,7 @@ if ($uri === '/admin/outbounds/api/bulk/apply' && $method === 'POST') {
 if ($uri === '/admin/outbounds/api/bulk/preview-json' && $method === 'POST') {
     requireAdmin();
     $payload = requireCsrfJson();
+    session_write_close();
     $panelIds = $payload['panel_ids'] ?? [];
     if (!is_array($panelIds) || $panelIds === []) {
         Response::json(['ok' => false, 'error' => 'panel_ids الزامی است'], 400);
