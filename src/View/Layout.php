@@ -118,8 +118,6 @@ final class Layout
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{$t} | JaySub</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
 </head>
@@ -174,8 +172,6 @@ HTML;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{$t}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
 </head>
@@ -277,8 +273,6 @@ HTML;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{$t}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
 </head>
@@ -604,17 +598,17 @@ HTML;
      * @param array{today:int,week:int,month:int,total:int} $periods
      * @param list<array{label:string,bytes:int}> $chartPoints
      */
-    public static function adminDashboardPage(array $summary, array $periods, array $chartPoints): string
+    public static function adminDashboardPage(array $summary, ?array $periods = null, ?array $chartPoints = null): string
     {
         $heroVal = Format::bytesAuto((float) $summary['total_traffic']);
-        $todayVal = Format::bytesAuto((float) $periods['today']);
-        $weekVal = Format::bytesAuto((float) $periods['week']);
-        $monthVal = Format::bytesAuto((float) $periods['month']);
+        $todayVal = $periods === null ? '—' : Format::bytesAuto((float) $periods['today']);
+        $weekVal = $periods === null ? '—' : Format::bytesAuto((float) $periods['week']);
+        $monthVal = $periods === null ? '—' : Format::bytesAuto((float) $periods['month']);
 
-        $chartHtml = self::barChart($chartPoints);
+        $chartHtml = $chartPoints === null ? '<p class="muted chart-empty">در حال دریافت نمودار مصرف…</p>' : self::barChart($chartPoints);
         $chartHtml = str_replace('class="traffic-chart"', 'class="traffic-chart admin-dash-chart"', $chartHtml);
 
-        return '<div class="admin-dash-page">
+        return '<div class="admin-dash-page"' . ($periods === null ? ' data-dashboard-traffic="/admin/dashboard/api/traffic"' : '') . '>
             <section class="admin-dash-hero ui-card">
                 <div class="admin-dash-hero-head">
                     <span class="admin-dash-globe" aria-hidden="true">
@@ -627,11 +621,12 @@ HTML;
                 </div>
                 <div class="admin-dash-hero-value">' . htmlspecialchars($heroVal, ENT_QUOTES, 'UTF-8') . '</div>
                 <div class="admin-dash-periods">
-                    <div class="admin-dash-period"><span class="adp-label">ماه</span><span class="adp-val">' . htmlspecialchars($monthVal, ENT_QUOTES, 'UTF-8') . '</span></div>
-                    <div class="admin-dash-period"><span class="adp-label">هفته</span><span class="adp-val">' . htmlspecialchars($weekVal, ENT_QUOTES, 'UTF-8') . '</span></div>
-                    <div class="admin-dash-period active"><span class="adp-label">امروز</span><span class="adp-val">' . htmlspecialchars($todayVal, ENT_QUOTES, 'UTF-8') . '</span></div>
+                    <div class="admin-dash-period"><span class="adp-label">ماه</span><span class="adp-val" data-dashboard-period="month">' . htmlspecialchars($monthVal, ENT_QUOTES, 'UTF-8') . '</span></div>
+                    <div class="admin-dash-period"><span class="adp-label">هفته</span><span class="adp-val" data-dashboard-period="week">' . htmlspecialchars($weekVal, ENT_QUOTES, 'UTF-8') . '</span></div>
+                    <div class="admin-dash-period active"><span class="adp-label">امروز</span><span class="adp-val" data-dashboard-period="today">' . htmlspecialchars($todayVal, ENT_QUOTES, 'UTF-8') . '</span></div>
                 </div>
-                ' . $chartHtml . '
+                <div data-dashboard-chart aria-live="polite">' . $chartHtml . '</div>
+                ' . ($periods === null ? '<p class="muted" data-dashboard-status role="status">در حال دریافت آمار مصرف…</p><button type="button" class="btn btn-secondary" data-dashboard-retry hidden>تلاش مجدد</button><noscript><a href="/admin/dashboard?full=1">نمایش کامل آمار مصرف</a></noscript>' : '') . '
                 <p class="admin-dash-chart-note">میله‌ها اختلاف مصرف ثبت‌شده بین نمونه‌های همان روز هستند؛ روزهای ناقص یا بدون داده را با لمس میله ببینید.</p>
             </section>
 
@@ -1634,7 +1629,6 @@ HTML;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>پنل مشتریان VPN</title>
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600&display=swap" rel="stylesheet">
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
 </head>
@@ -1670,7 +1664,6 @@ HTML;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{$t}</title>
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600&display=swap" rel="stylesheet">
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
 </head>
