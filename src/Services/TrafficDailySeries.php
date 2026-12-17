@@ -21,6 +21,16 @@ final class TrafficDailySeries
      */
     public static function aggregate(array $rows, \DateTimeImmutable $firstDay, \DateTimeImmutable $lastDay): array
     {
+        usort($rows, static function (array $a, array $b): int {
+            return [(string) $a['subscription_id'], (int) $a['recorded_ts'], (int) ($a['id'] ?? 0)]
+                <=> [(string) $b['subscription_id'], (int) $b['recorded_ts'], (int) ($b['id'] ?? 0)];
+        });
+        return self::aggregateOrdered($rows,$firstDay,$lastDay);
+    }
+
+    /** Input must be ordered by subscription, timestamp and ID. */
+    public static function aggregateOrdered(iterable $rows, \DateTimeImmutable $firstDay, \DateTimeImmutable $lastDay): array
+    {
         $tz = new \DateTimeZone(Format::TZ);
         $start = $firstDay->setTimezone($tz)->setTime(0, 0);
         $end = $lastDay->setTimezone($tz)->setTime(0, 0);
@@ -37,10 +47,7 @@ final class TrafficDailySeries
             ];
         }
 
-        usort($rows, static function (array $a, array $b): int {
-            return [(string) $a['subscription_id'], (int) $a['recorded_ts'], (int) ($a['id'] ?? 0)]
-                <=> [(string) $b['subscription_id'], (int) $b['recorded_ts'], (int) ($b['id'] ?? 0)];
-        });
+
 
         $previous = [];
         foreach ($rows as $row) {
