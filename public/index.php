@@ -1684,6 +1684,7 @@ if ($uri === '/admin/routing/api/selected/rules/save' && $method === 'POST') {
 if ($uri === '/admin/routing/api/bulk/swap-5-6/preview' && $method === 'POST') {
     requireAdmin();
     $payload = requireCsrfJson();
+    session_write_close();
     $panelIds = $payload['panel_ids'] ?? [];
     if (!is_array($panelIds)) {
         Response::json(['ok' => false, 'error' => 'panel_ids باید آرایه باشد'], 400);
@@ -1719,6 +1720,7 @@ if ($uri === '/admin/routing/api/bulk/swap-5-6/apply' && $method === 'POST') {
 if ($uri === '/admin/routing/api/bulk/preview' && $method === 'POST') {
     requireAdmin();
     $payload = requireCsrfJson();
+    session_write_close();
     $panelIds = $payload['panel_ids'] ?? [];
     if (!is_array($panelIds) || $panelIds === []) {
         Response::json(['ok' => false, 'error' => 'حداقل یک پنل انتخاب کنید'], 400);
@@ -1817,6 +1819,7 @@ if (preg_match('#^/admin/outbounds/api/panel/(\d+)/outbounds$#', $uri, $m) && $m
 if ($uri === '/admin/outbounds/api/bulk/preview' && $method === 'POST') {
     requireAdmin();
     $payload = requireCsrfJson();
+    session_write_close();
     $sourceId = (int) ($payload['source_panel_id'] ?? 0);
     $tag = (string) ($payload['source_tag'] ?? '');
     $panelIds = $payload['panel_ids'] ?? [];
@@ -1856,6 +1859,7 @@ if ($uri === '/admin/outbounds/api/bulk/apply' && $method === 'POST') {
 if ($uri === '/admin/outbounds/api/bulk/preview-json' && $method === 'POST') {
     requireAdmin();
     $payload = requireCsrfJson();
+    session_write_close();
     $panelIds = $payload['panel_ids'] ?? [];
     if (!is_array($panelIds) || $panelIds === []) {
         Response::json(['ok' => false, 'error' => 'panel_ids الزامی است'], 400);
