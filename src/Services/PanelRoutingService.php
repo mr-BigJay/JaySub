@@ -48,7 +48,7 @@ final class PanelRoutingService
             throw new \RuntimeException('پنل یافت نشد');
         }
 
-        $client = self::clientForPanel($panel, $encryption);
+        $client = self::clientForPanel($panel, $encryption, 12);
         $status = $client->getServerStatus();
         $connectionOk = (bool) ($status['ok'] ?? false);
         $connectionError = $connectionOk ? '' : (string) ($status['error'] ?? 'اتصال ناموفق');
@@ -400,12 +400,12 @@ final class PanelRoutingService
     /**
      * @param array<string, mixed> $panel
      */
-    public static function clientForPanel(array $panel, Encryption $encryption): XuiClient
+    public static function clientForPanel(array $panel, Encryption $encryption, int $timeoutSeconds = 45): XuiClient
     {
         return new XuiClient(
             (string) $panel['base_url'],
             $encryption->decrypt((string) $panel['api_token_encrypted']),
-            45,
+            $timeoutSeconds,
         );
     }
 
