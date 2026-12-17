@@ -35,6 +35,10 @@ use App\Services\SslServerService;
 use App\Services\MigrationJobStore;
 use App\Services\PanelMigrationService;
 use App\Services\DashboardService;
+use App\Services\PanelRoutingService;
+use App\Services\BulkRoutingService;
+use App\Services\PanelOutboundService;
+use App\Services\BulkOutboundService;
 use App\View\Layout;
 
 /** @param array<string, mixed> $config */
@@ -195,6 +199,21 @@ function requireCsrf(): void
         $body = Layout::card('<div class="alert alert-error">توکن امنیتی نامعتبر است.</div>');
         Response::html(Layout::admin('خطا', 'dashboard', $body), 403);
     }
+}
+
+/** @return array<string, mixed> */
+function requireCsrfJson(): array
+{
+    $raw = file_get_contents('php://input');
+    $data = json_decode(is_string($raw) && $raw !== '' ? $raw : '{}', true);
+    if (!is_array($data)) {
+        Response::json(['ok' => false, 'error' => 'JSON نامعتبر'], 400);
+    }
+    if (!Csrf::validate(isset($data['_csrf']) && is_string($data['_csrf']) ? $data['_csrf'] : null)) {
+        Response::json(['ok' => false, 'error' => 'csrf'], 403);
+    }
+
+    return $data;
 }
 
 function adminPage(string $title, string $activeNav, string $content, string $headerActionHtml = ''): void
@@ -501,16 +520,38 @@ if ($uri === '/admin/logout') {
 
 if ($uri === '/admin/dashboard' && $method === 'GET') {
     requireAdmin();
+    session_write_close();
+    $started = hrtime(true);
     $summary = DashboardService::adminSummary();
-    $periods = DashboardService::trafficPeriods();
-    $chart = DashboardService::trafficChartLastDays(7);
-    foreach ($chart as &$pt) {
-        $pt['label'] = substr($pt['label'], 5);
+    $periods = null;
+    $chart = null;
+    // Explicit no-JavaScript fallback; normal navigation is never blocked by history.
+    if (($_GET['full'] ?? '') === '1') {
+        $periods = DashboardService::trafficPeriods($summary['total_traffic']);
+        $chart = DashboardService::trafficChartLastDays(7);
     }
-    unset($pt);
+    header('Server-Timing: dashboard;dur=' . round((hrtime(true)-$started)/1e6, 1));
+    adminPage('داشبورد', 'dashboard', Layout::adminDashboardPage($summary,$periods,$chart));
+}
 
-    $body = Layout::adminDashboardPage($summary, $periods, $chart);
-    adminPage('داشبورد', 'dashboard', $body);
+if ($uri === '/admin/dashboard/api/traffic' && $method === 'GET') {
+    if (AuthService::adminId() === null) Response::json(['ok'=>false,'error'=>'نشست منقضی شده است'],401);
+    session_write_close();
+    header('Cache-Control: no-store');
+    $started=hrtime(true);
+    try {
+        $data=DashboardService::cachedDashboardTraffic($config);
+        if ($data===null) Response::json(['ok'=>false,'busy'=>true,'error'=>'آمار در حال محاسبه است'],503);
+        $periods=[];
+        foreach (['today','week','month'] as $key) $periods[$key]=Format::bytesAuto((float)$data['periods'][$key]);
+        header('Server-Timing: traffic;dur=' . round((hrtime(true)-$started)/1e6,1));
+        Response::json(['ok'=>true,'periods'=>$periods,
+            'chart_html'=>str_replace('class="traffic-chart"','class="traffic-chart admin-dash-chart"',Layout::barChart($data['chart'])),
+            'generated_at'=>(int)$data['generated_at']]);
+    } catch (\Throwable $e) {
+        error_log('JaySub dashboard traffic: '.$e->getMessage());
+        Response::json(['ok'=>false,'error'=>'خواندن آمار مصرف ناموفق بود'],502);
+    }
 }
 
 if ($uri === '/admin/panels' && $method === 'GET') {
@@ -1569,6 +1610,291 @@ if ($uri === '/api/customer/dashboard' && $method === 'GET') {
         'quota_bytes' => (int) $sub['quota_bytes'],
         'percent' => Format::percent($total, (int) $sub['quota_bytes']),
     ]);
+}
+
+if ($uri === '/admin/routing' && $method === 'GET') {
+    requireAdmin();
+    adminPage('مسیریابی', 'routing', Layout::adminRoutingPage(Csrf::token()));
+}
+
+if ($uri === '/admin/routing/api/panels' && $method === 'GET') {
+    requireAdmin();
+    Response::json([
+        'ok' => true,
+        'panels' => PanelRoutingService::listPanelsSummary($config),
+        'swap_enabled' => \App\Services\RoutingSaveGuard::fleetSwapEnabled($config),
+        'swap_panel_ids' => \App\Services\RoutingSaveGuard::fleetPanelIds($config),
+    ]);
+}
+
+if (preg_match('#^/admin/routing/api/panel/(\d+)/rules$#', $uri, $m) && $method === 'GET') {
+    requireAdmin();
+    session_write_close();
+    $pid = (int) $m[1];
+    $encryption = app_encryption($config);
+    $state = PanelRoutingService::fetchPanelRouting($pid, $encryption, $config);
+    Response::json($state, ($state['ok'] ?? false) ? 200 : 502);
+}
+
+if (preg_match('#^/admin/routing/api/panel/(\d+)/rules$#', $uri, $m) && $method === 'POST') {
+    requireAdmin();
+    $pid = (int) $m[1];
+    $payload = requireCsrfJson();
+    $rules = $payload['rules'] ?? [];
+    if (!is_array($rules)) {
+        Response::json(['ok' => false, 'error' => 'rules باید آرایه باشد'], 400);
+    }
+    $editable = [];
+    foreach ($rules as $item) {
+        if (is_array($item)) {
+            $editable[] = $item;
+        }
+    }
+    $encryption = app_encryption($config);
+    $result = PanelRoutingService::saveEditableRules(
+        $pid,
+        $editable,
+        $encryption,
+        $config,
+        AuthService::adminId(),
+    );
+    Response::json($result, ($result['ok'] ?? false) ? 200 : 502);
+}
+
+if (preg_match('#^/admin/routing/api/panel/(\d+)/rules/save$#', $uri, $m) && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    if (!is_array($payload['draft'] ?? null) || !is_string($payload['revision'] ?? null)) {
+        Response::json(['ok'=>false,'error'=>'درخواست نامعتبر'],400);
+    }
+    $result = PanelRoutingService::saveDraft((int)$m[1], $payload['draft'], $payload['revision'], app_encryption($config), $config, AuthService::adminId());
+    Response::json($result, ($result['ok'] ?? false) ? 200 : 409);
+}
+
+if ($uri === '/admin/routing/api/selected/rules/save' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    if (!is_array($payload['draft'] ?? null) || !is_array($payload['targets'] ?? null)) {
+        Response::json(['ok'=>false,'error'=>'درخواست نامعتبر'],400);
+    }
+    $result = PanelRoutingService::saveSelectedDraft($payload['targets'], $payload['draft'], app_encryption($config), $config, AuthService::adminId());
+    Response::json($result, ($result['ok'] ?? false) ? 200 : 409);
+}
+
+if ($uri === '/admin/routing/api/bulk/swap-5-6/preview' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    session_write_close();
+    $panelIds = $payload['panel_ids'] ?? [];
+    if (!is_array($panelIds)) {
+        Response::json(['ok' => false, 'error' => 'panel_ids باید آرایه باشد'], 400);
+    }
+    $preview = \App\Services\RoutingPrioritySwapService::preview(
+        $panelIds,
+        app_encryption($config),
+        $config,
+    );
+    Response::json(['ok' => true] + $preview);
+}
+
+if ($uri === '/admin/routing/api/bulk/swap-5-6/apply' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    $panelIds = $payload['panel_ids'] ?? [];
+    if (!is_array($panelIds)) {
+        Response::json(['ok' => false, 'error' => 'panel_ids باید آرایه باشد'], 400);
+    }
+    try {
+        $applied = \App\Services\RoutingPrioritySwapService::apply(
+            $panelIds,
+            app_encryption($config),
+            $config,
+            AuthService::adminId(),
+        );
+    } catch (\RuntimeException $e) {
+        Response::json(['ok' => false, 'error' => $e->getMessage()], 403);
+    }
+    Response::json(['ok' => true] + $applied);
+}
+
+if ($uri === '/admin/routing/api/bulk/preview' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    session_write_close();
+    $panelIds = $payload['panel_ids'] ?? [];
+    if (!is_array($panelIds) || $panelIds === []) {
+        Response::json(['ok' => false, 'error' => 'حداقل یک پنل انتخاب کنید'], 400);
+    }
+    $operation = (string) ($payload['operation'] ?? '');
+    $encryption = app_encryption($config);
+    $preview = BulkRoutingService::preview(
+        $operation,
+        $panelIds,
+        $encryption,
+        $config,
+        is_array($payload['rule'] ?? null) ? $payload['rule'] : null,
+        is_array($payload['match'] ?? null) ? $payload['match'] : null,
+        isset($payload['direction']) ? (string) $payload['direction'] : null,
+    );
+    Response::json(['ok' => true] + $preview);
+}
+
+if ($uri === '/admin/routing/api/bulk/apply' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    $panelIds = $payload['panel_ids'] ?? [];
+    if (!is_array($panelIds) || $panelIds === []) {
+        Response::json(['ok' => false, 'error' => 'حداقل یک پنل انتخاب کنید'], 400);
+    }
+    $operation = (string) ($payload['operation'] ?? '');
+    $encryption = app_encryption($config);
+    $applied = BulkRoutingService::apply(
+        $operation,
+        $panelIds,
+        $encryption,
+        $config,
+        AuthService::adminId(),
+        is_array($payload['rule'] ?? null) ? $payload['rule'] : null,
+        is_array($payload['match'] ?? null) ? $payload['match'] : null,
+        isset($payload['direction']) ? (string) $payload['direction'] : null,
+    );
+    Response::json(['ok' => true] + $applied);
+}
+
+if ($uri === '/admin/outbounds' && $method === 'GET') {
+    requireAdmin();
+    adminPage('اوتباند', 'outbounds', Layout::adminOutboundsPage(Csrf::token()));
+}
+
+if ($uri === '/admin/outbounds/api/panels' && $method === 'GET') {
+    requireAdmin();
+    Response::json([
+        'ok' => true,
+        'panels' => PanelRoutingService::listPanelsSummary($config),
+        'persist_enabled' => \App\Services\OutboundSaveGuard::isEnabled($config),
+        'save_mode' => \App\Services\OutboundSaveGuard::mode($config),
+        'canary_panel_id' => \App\Services\OutboundSaveGuard::canaryPanelId($config),
+        'allowed_panel_ids' => \App\Services\OutboundSaveGuard::allowedPanelIds($config),
+    ]);
+}
+
+if (preg_match('#^/admin/outbounds/api/panel/(\d+)/outbounds$#', $uri, $m) && $method === 'GET') {
+    requireAdmin();
+    session_write_close();
+    $pid = (int) $m[1];
+    $encryption = app_encryption($config);
+    $state = PanelOutboundService::fetchPanelOutbounds($pid, $encryption, $config);
+    Response::json($state, ($state['ok'] ?? false) ? 200 : 502);
+}
+
+if (preg_match('#^/admin/outbounds/api/panel/(\d+)/outbounds$#', $uri, $m) && $method === 'POST') {
+    requireAdmin();
+    $pid = (int) $m[1];
+    $payload = requireCsrfJson();
+    $outboundJson = $payload['outbound_json'] ?? null;
+    if (!is_string($outboundJson) && is_string($payload['outbound'] ?? null)) {
+        $outboundJson = $payload['outbound'];
+    }
+    try {
+        $outbound = PanelOutboundService::parseOutboundJsonInput($outboundJson);
+    } catch (\InvalidArgumentException $e) {
+        Response::json(['ok' => false, 'error' => $e->getMessage()], 400);
+        exit;
+    }
+    $encryption = app_encryption($config);
+    try {
+        $result = PanelOutboundService::addOutbound(
+            $pid,
+            $outbound,
+            $encryption,
+            $config,
+            AuthService::adminId(),
+        );
+    } catch (\RuntimeException $e) {
+        Response::json(['ok' => false, 'error' => $e->getMessage()], 403);
+    }
+    Response::json($result, ($result['ok'] ?? false) ? 200 : 502);
+}
+
+if ($uri === '/admin/outbounds/api/bulk/preview' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    session_write_close();
+    $sourceId = (int) ($payload['source_panel_id'] ?? 0);
+    $tag = (string) ($payload['source_tag'] ?? '');
+    $panelIds = $payload['panel_ids'] ?? [];
+    if ($sourceId <= 0 || $tag === '' || !is_array($panelIds) || $panelIds === []) {
+        Response::json(['ok' => false, 'error' => 'source_panel_id، source_tag و panel_ids الزامی است'], 400);
+    }
+    $encryption = app_encryption($config);
+    $preview = BulkOutboundService::previewCopy($sourceId, $panelIds, $tag, $encryption, $config);
+    Response::json(['ok' => true] + $preview);
+}
+
+if ($uri === '/admin/outbounds/api/bulk/apply' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    $sourceId = (int) ($payload['source_panel_id'] ?? 0);
+    $tag = (string) ($payload['source_tag'] ?? '');
+    $panelIds = $payload['panel_ids'] ?? [];
+    if ($sourceId <= 0 || $tag === '' || !is_array($panelIds) || $panelIds === []) {
+        Response::json(['ok' => false, 'error' => 'source_panel_id، source_tag و panel_ids الزامی است'], 400);
+    }
+    $encryption = app_encryption($config);
+    try {
+        $applied = BulkOutboundService::applyCopy(
+            $sourceId,
+            $panelIds,
+            $tag,
+            $encryption,
+            $config,
+            AuthService::adminId(),
+        );
+    } catch (\RuntimeException $e) {
+        Response::json(['ok' => false, 'error' => $e->getMessage()], 403);
+    }
+    Response::json(['ok' => true] + $applied);
+}
+
+if ($uri === '/admin/outbounds/api/bulk/preview-json' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    session_write_close();
+    $panelIds = $payload['panel_ids'] ?? [];
+    if (!is_array($panelIds) || $panelIds === []) {
+        Response::json(['ok' => false, 'error' => 'panel_ids الزامی است'], 400);
+    }
+    try {
+        $outbound = PanelOutboundService::parseOutboundJsonInput($payload['outbound_json'] ?? null);
+    } catch (\InvalidArgumentException $e) {
+        Response::json(['ok' => false, 'error' => $e->getMessage()], 400);
+        exit;
+    }
+    $encryption = app_encryption($config);
+    $preview = BulkOutboundService::previewApplyJson($panelIds, $outbound, $encryption);
+    Response::json(['ok' => true] + $preview);
+}
+
+if ($uri === '/admin/outbounds/api/bulk/apply-json' && $method === 'POST') {
+    requireAdmin();
+    $payload = requireCsrfJson();
+    $panelIds = $payload['panel_ids'] ?? [];
+    if (!is_array($panelIds) || $panelIds === []) {
+        Response::json(['ok' => false, 'error' => 'panel_ids الزامی است'], 400);
+    }
+    try {
+        $outbound = PanelOutboundService::parseOutboundJsonInput($payload['outbound_json'] ?? null);
+    } catch (\InvalidArgumentException $e) {
+        Response::json(['ok' => false, 'error' => $e->getMessage()], 400);
+        exit;
+    }
+    $encryption = app_encryption($config);
+    try {
+        $applied = BulkOutboundService::applyJson($panelIds, $outbound, $encryption, $config, AuthService::adminId());
+    } catch (\RuntimeException $e) {
+        Response::json(['ok' => false, 'error' => $e->getMessage()], 403);
+    }
+    Response::json(['ok' => true] + $applied);
 }
 
 if ($uri === '/' && $method === 'GET') {

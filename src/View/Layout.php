@@ -6,6 +6,7 @@ namespace App\View;
 
 use App\Core\Csrf;
 use App\Core\Format;
+use App\Services\OutboundSaveGuard;
 
 final class Layout
 {
@@ -16,6 +17,8 @@ final class Layout
         'dashboard' => 'داشبورد',
         'users' => 'کاربران',
         'panels' => 'پنل‌های XUI',
+        'outbounds' => 'اوتباند',
+        'routing' => 'مسیریابی',
         'services' => 'سرویس‌ها',
         'reports' => 'گزارش مصرف',
         'notifications' => 'اعلان‌ها',
@@ -49,6 +52,8 @@ final class Layout
             'dashboard' => '/admin/dashboard',
             'users' => '/admin/customers',
             'panels' => '/admin/panels',
+            'routing' => '/admin/routing',
+            'outbounds' => '/admin/outbounds',
             'services' => '/admin/services',
             'reports' => '/admin/reports',
             'notifications' => '/admin/notifications',
@@ -98,6 +103,10 @@ final class Layout
         $criticalCss = self::CRITICAL_CSS;
         $cssHref = Assets::url('css/app.css');
         $jsSrc = Assets::url('js/app.js');
+        $outboundEditorScript = $active === 'outbounds'
+            ? '<script src="' . Assets::url('js/outbound-import.js') . '" defer></script>'
+                . '<script src="' . Assets::url('js/outbound-modal.js') . '" defer></script>'
+            : '';
         $tehranNow = Format::tehranNow();
         $tehranTime = $tehranNow->format('H:i');
         $tehranIso = $tehranNow->format('c');
@@ -109,8 +118,6 @@ final class Layout
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{$t} | JaySub</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
 </head>
@@ -139,6 +146,7 @@ final class Layout
 {$menuSheet}
 <nav class="bottom-nav admin-bottom-nav">{$bottom}</nav>
 <script src="{$jsSrc}" defer></script>
+{$outboundEditorScript}
 </body>
 </html>
 HTML;
@@ -164,8 +172,6 @@ HTML;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{$t}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
 </head>
@@ -205,30 +211,40 @@ HTML;
         return '<div class="action-grid hub-grid">' . $tilesHtml . '</div>';
     }
 
-    /** @param list<array{label:string,bytes:int}> $points */
+    /** @param list<array{label:string,bytes:?int,date?:string,status?:string,detail?:string}> $points */
     public static function barChart(array $points): string
     {
         if ($points === []) {
-            return '<p class="muted chart-empty">هنوز دادهٔ مصرف ثبت نشده. پس از sync کارگر، نمودار پر می‌شود.</p>';
+            return '<p class="muted chart-empty">هنوز دادهٔ مصرف ثبت نشده است.</p>';
         }
-        $max = max(array_column($points, 'bytes'));
+
+        $max = 0;
+        foreach ($points as $point) {
+            $max = max($max, max(0, (int) ($point['bytes'] ?? 0)));
+        }
+
         $bars = '';
-        foreach ($points as $p) {
-            $bytes = (int) $p['bytes'];
-            if ($max <= 0 || $bytes <= 0) {
-                $hPx = 0;
-            } else {
-                // Pixel heights are computed vs a fixed plot; CSS flex track scales visually.
-                $hPx = max(4, (int) round(($bytes / $max) * 100));
-            }
-            $barCls = 'chart-bar' . ($hPx <= 0 ? ' chart-bar-zero' : '');
-            $bars .= '<div class="chart-bar-wrap">'
-                . '<div class="chart-bar-track">'
-                . '<div class="' . $barCls . '" style="height:' . $hPx . '%"></div>'
-                . '</div>'
-                . '<span class="chart-lbl">' . htmlspecialchars($p['label'], ENT_QUOTES, 'UTF-8') . '</span>'
+        foreach ($points as $point) {
+            $bytes = isset($point['bytes']) ? max(0, (int) $point['bytes']) : null;
+            $date = (string) ($point['date'] ?? $point['label']);
+            $label = (string) $point['label'];
+            $detail = (string) ($point['detail'] ?? 'مصرف ثبت‌شده');
+            $amount = $bytes === null ? 'داده کافی نیست' : Format::usageVolume($bytes);
+            $tooltip = htmlspecialchars($date . ' — ' . $amount . '؛ ' . $detail, ENT_QUOTES, 'UTF-8');
+            $safeLabel = htmlspecialchars($label, ENT_QUOTES, 'UTF-8');
+
+            $height = $max > 0 && $bytes !== null && $bytes > 0
+                ? max(4, (int) round(($bytes / $max) * 100))
+                : 0;
+            $classes = 'chart-bar' . ($height <= 0 ? ' chart-bar-zero' : '');
+            $wrap = 'chart-bar-wrap' . ($bytes === null ? ' chart-bar-missing' : '');
+            $bars .= '<div class="' . $wrap . '" tabindex="0" role="img" title="' . $tooltip
+                . '" aria-label="' . $tooltip . '" data-tooltip="' . $tooltip . '">'
+                . '<div class="chart-bar-track"><div class="' . $classes . '" style="height:' . $height . '%"></div></div>'
+                . '<span class="chart-lbl">' . $safeLabel . ($bytes === null ? ' · —' : '') . '</span>'
                 . '</div>';
         }
+
         return '<div class="traffic-chart">' . $bars . '</div>';
     }
 
@@ -257,8 +273,6 @@ HTML;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
     <title>{$t}</title>
-    <link rel="preconnect" href="https://fonts.googleapis.com">
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;500;600;700&display=swap" rel="stylesheet">
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
 </head>
@@ -584,17 +598,17 @@ HTML;
      * @param array{today:int,week:int,month:int,total:int} $periods
      * @param list<array{label:string,bytes:int}> $chartPoints
      */
-    public static function adminDashboardPage(array $summary, array $periods, array $chartPoints): string
+    public static function adminDashboardPage(array $summary, ?array $periods = null, ?array $chartPoints = null): string
     {
         $heroVal = Format::bytesAuto((float) $summary['total_traffic']);
-        $todayVal = Format::bytesAuto((float) $periods['today']);
-        $weekVal = Format::bytesAuto((float) $periods['week']);
-        $monthVal = Format::bytesAuto((float) $periods['month']);
+        $todayVal = $periods === null ? '—' : Format::bytesAuto((float) $periods['today']);
+        $weekVal = $periods === null ? '—' : Format::bytesAuto((float) $periods['week']);
+        $monthVal = $periods === null ? '—' : Format::bytesAuto((float) $periods['month']);
 
-        $chartHtml = self::barChart($chartPoints);
+        $chartHtml = $chartPoints === null ? '<p class="muted chart-empty">در حال دریافت نمودار مصرف…</p>' : self::barChart($chartPoints);
         $chartHtml = str_replace('class="traffic-chart"', 'class="traffic-chart admin-dash-chart"', $chartHtml);
 
-        return '<div class="admin-dash-page">
+        return '<div class="admin-dash-page"' . ($periods === null ? ' data-dashboard-traffic="/admin/dashboard/api/traffic"' : '') . '>
             <section class="admin-dash-hero ui-card">
                 <div class="admin-dash-hero-head">
                     <span class="admin-dash-globe" aria-hidden="true">
@@ -607,11 +621,13 @@ HTML;
                 </div>
                 <div class="admin-dash-hero-value">' . htmlspecialchars($heroVal, ENT_QUOTES, 'UTF-8') . '</div>
                 <div class="admin-dash-periods">
-                    <div class="admin-dash-period"><span class="adp-label">ماه</span><span class="adp-val">' . htmlspecialchars($monthVal, ENT_QUOTES, 'UTF-8') . '</span></div>
-                    <div class="admin-dash-period"><span class="adp-label">هفته</span><span class="adp-val">' . htmlspecialchars($weekVal, ENT_QUOTES, 'UTF-8') . '</span></div>
-                    <div class="admin-dash-period active"><span class="adp-label">امروز</span><span class="adp-val">' . htmlspecialchars($todayVal, ENT_QUOTES, 'UTF-8') . '</span></div>
+                    <div class="admin-dash-period"><span class="adp-label">ماه</span><span class="adp-val" data-dashboard-period="month">' . htmlspecialchars($monthVal, ENT_QUOTES, 'UTF-8') . '</span></div>
+                    <div class="admin-dash-period"><span class="adp-label">هفته</span><span class="adp-val" data-dashboard-period="week">' . htmlspecialchars($weekVal, ENT_QUOTES, 'UTF-8') . '</span></div>
+                    <div class="admin-dash-period active"><span class="adp-label">امروز</span><span class="adp-val" data-dashboard-period="today">' . htmlspecialchars($todayVal, ENT_QUOTES, 'UTF-8') . '</span></div>
                 </div>
-                ' . $chartHtml . '
+                <div data-dashboard-chart aria-live="polite">' . $chartHtml . '</div>
+                ' . ($periods === null ? '<p class="muted" data-dashboard-status role="status">در حال دریافت آمار مصرف…</p><button type="button" class="btn btn-secondary" data-dashboard-retry hidden>تلاش مجدد</button><noscript><a href="/admin/dashboard?full=1">نمایش کامل آمار مصرف</a></noscript>' : '') . '
+                <p class="admin-dash-chart-note">میله‌ها اختلاف مصرف ثبت‌شده بین نمونه‌های همان روز هستند؛ روزهای ناقص یا بدون داده را با لمس میله ببینید.</p>
             </section>
 
             <div class="admin-dash-stats">
@@ -1613,7 +1629,6 @@ HTML;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>پنل مشتریان VPN</title>
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600&display=swap" rel="stylesheet">
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
 </head>
@@ -1649,7 +1664,6 @@ HTML;
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{$t}</title>
-    <link href="https://fonts.googleapis.com/css2?family=Vazirmatn:wght@400;600&display=swap" rel="stylesheet">
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
 </head>
@@ -1686,6 +1700,8 @@ HTML;
             'dashboard' => '▣',
             'users' => '👤',
             'panels' => '⬡',
+            'routing' => '↯',
+            'outbounds' => '⎋',
             'services' => '◈',
             'reports' => '📊',
             'notifications' => '🔔',
@@ -1696,6 +1712,245 @@ HTML;
             'settings' => '⚙',
             default => '•',
         };
+    }
+
+    public static function adminRoutingPage(string $csrfToken): string
+    {
+        $csrf = htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8');
+
+        return <<<HTML
+<div class="routing-page routing-modern" dir="rtl" data-csrf="{$csrf}">
+  <section class="rm-hero">
+    <div><span class="rm-eyebrow">JAYSUB / ROUTING</span><h2>مدیریت مسیریابی</h2><p class="muted">قوانین واقعی پنل‌ها را در یک نمای مشترک بررسی کنید.</p></div>
+    <div class="rm-editor-actions"><button type="button" class="btn btn-secondary" id="rm-refresh">↻ بروزرسانی</button><button type="button" class="btn btn-secondary" id="rm-add" disabled>+ Routing Rules</button><button type="button" class="btn btn-primary" id="rm-save" disabled>Save</button></div>
+  </section>
+  <div class="rm-stats">
+    <div><span>پنل‌ها</span><strong id="rm-total">—</strong></div>
+    <div><span>انتخاب‌شده</span><strong id="rm-selected">—</strong></div>
+    <div><span>خواندن موفق</span><strong id="rm-loaded">—</strong></div>
+  </div>
+  <section class="card rm-section">
+    <div class="rm-section-head"><div><h3>پنل‌ها</h3><p class="muted">برای مقایسه، پنل‌های موردنظر را انتخاب کنید.</p></div><label class="rm-select-all"><input type="checkbox" id="routing-select-all" /> انتخاب همه</label></div>
+    <div id="routing-panel-list" class="rm-panel-grid" aria-live="polite">در حال بارگذاری…</div>
+  </section>
+  <section class="card rm-section">
+    <div class="rm-section-head"><div><h3>قوانین مسیریابی</h3><p id="routing-editor-status" class="muted" aria-live="polite">در حال دریافت اطلاعات…</p></div><span class="rm-pill" id="rm-view-mode">نمای تجمیعی</span></div>
+    <div id="rm-errors" role="status" hidden></div>
+    <div id="rm-rules" class="rm-rules" aria-live="polite"></div>
+  </section>
+  <section class="card rm-section rm-operation">
+    <div class="rm-section-head"><div><h3>تعویض گروهی اولویت ۵ و ۶</h3><p class="muted">چهار قانون اول هر پنل محفوظ می‌مانند. تعویض ساده لزوماً خروجی همه پنل‌ها را یکسان نمی‌کند.</p></div><span id="rm-write-mode" class="rm-pill">فقط خواندنی</span></div>
+    <p id="routing-swap-5-6-status" class="muted" role="status">ابتدا پیش‌نمایش را اجرا کنید.</p>
+    <div id="routing-swap-5-6-results" class="rm-results" hidden></div>
+    <div class="rm-actions">
+      <button type="button" class="btn btn-secondary" id="routing-swap-5-6-preview" disabled>پیش‌نمایش تعویض</button>
+      <button type="button" class="btn btn-primary" id="routing-swap-5-6-apply" disabled>اعمال روی ۸ پنل</button>
+    </div>
+    <p class="muted rm-footnote">پنل‌های تیک‌خورده با قوانین و ترتیب یکسان از طریق Save مشترک ذخیره می‌شوند. قوانین ۱ تا ۴ و API/Metrics قفل هستند.</p>
+  </section>
+  <dialog id="rm-rule-dialog" class="rm-dialog" dir="ltr"><form id="rm-rule-form"><div class="rm-dialog-head"><h3 id="rm-dialog-title">+ Routing Rules</h3><button type="button" class="btn btn-ghost" id="rm-dialog-close" aria-label="Close">×</button></div><div class="rm-dialog-body"><div id="rm-basic-fields" class="rm-form-grid"><label>Source IPs<input id="rm-field-source" placeholder="0.0.0.0/8, geoip:ir" autocomplete="off"></label><label>Source port<input id="rm-field-sourcePort" placeholder="53,443,1000-2000" autocomplete="off"></label><label>Network<input id="rm-field-network" placeholder="tcp,udp" autocomplete="off"></label><label>Protocol<input id="rm-field-protocol" placeholder="http,tls,bittorrent" autocomplete="off"></label><label>Attributes (Xray expression)<input id="rm-field-attrs" placeholder="" autocomplete="off"></label><label>IP<input id="rm-field-ip" placeholder="geoip:private" autocomplete="off"></label><label>Domain Name<input id="rm-field-domain" placeholder="google.com, geosite:cn" autocomplete="off"></label><label>User<input id="rm-field-user" placeholder="email address" autocomplete="off"></label><label>Port<input id="rm-field-port" placeholder="53,443" autocomplete="off"></label><label>Inbound tags<input id="rm-field-inboundTag" placeholder="tag1,tag2" autocomplete="off"></label><label>Outbound tag<select id="rm-field-outboundTag"></select></label><label>Balancer tag<select id="rm-field-balancerTag"></select></label></div><details id="rm-advanced"><summary>Advanced JSON (optional)</summary><textarea id="rm-json" rows="9" spellcheck="false" placeholder="JSON object"></textarea><p class="muted">If filled, JSON replaces the basic fields.</p></details><p id="rm-dialog-error" class="rm-error" role="alert"></p></div><div class="rm-dialog-footer"><button type="button" class="btn btn-secondary" id="rm-dialog-cancel">Close</button><button type="submit" class="btn btn-primary" id="rm-dialog-submit">Create</button></div></form></dialog>
+</div>
+HTML;
+    }
+
+    public static function adminOutboundsPage(string $csrfToken): string
+    {
+        $csrf = htmlspecialchars($csrfToken, ENT_QUOTES, 'UTF-8');
+        $persistHint = 'Tag تمام Outboundهای ساخته‌شده از JaySub با پیشوند JaySub- ذخیره می‌شود؛ مجوز نوشتن بر اساس whitelist دقیق پنل‌ها کنترل می‌شود.';
+
+        return <<<HTML
+<div class="outbound-page outbound-modern" dir="rtl" data-csrf="{$csrf}">
+  <div class="outbound-page-toolbar rm-hero">
+    <div>
+      <span class="rm-eyebrow">JAYSUB / OUTBOUND</span><h2 class="outbound-page-title">مدیریت اوتباند</h2>
+      <p class="muted">ایجاد Outbound با پیشوند خودکار JaySub- و ارسال به پنل‌های مجاز پس از پیش‌نمایش مستقل</p>
+    </div>
+    <button type="button" class="btn btn-primary outbound-create-trigger" id="outbound-add-btn">＋ Outbounds</button>
+  </div>
+  <p class="muted routing-intro outbound-safety-hint">{$persistHint}</p>
+  <div class="routing-grid">
+    <section class="card routing-panels-card">
+      <div class="routing-panels-head">
+        <h2 class="card-title">پنل‌های مقصد</h2>
+        <label class="routing-select-all"><input type="checkbox" id="outbound-select-all" /> انتخاب همه</label>
+      </div>
+      <div id="outbound-panel-list" class="routing-panel-list rm-panel-grid">در حال بارگذاری…</div>
+    </section>
+    <section class="card routing-editor-card">
+      <h2 class="card-title">Outboundهای پنل</h2>
+      <div id="outbound-editor-status" class="muted">برای مشاهده Outboundهای فعلی، روی نام یک پنل بزنید. چک‌باکس‌ها مقصد ایجاد گروهی را مشخص می‌کنند.</div>
+      <div id="outbound-list-wrap" class="routing-rules-wrap" hidden>
+        <h3 class="card-title routing-subtitle">قالب (xraySetting)</h3>
+        <div class="table-scroll">
+          <table class="data-table routing-rules-table">
+            <thead><tr><th>#</th><th>Tag</th><th>Protocol</th><th>وضعیت</th></tr></thead>
+            <tbody id="outbound-template-body"></tbody>
+          </table>
+        </div>
+        <div id="outbound-template-cards" class="routing-rules-mobile"></div>
+        <h3 class="card-title routing-subtitle">اشتراک (API)</h3>
+        <div class="table-scroll">
+          <table class="data-table routing-rules-table">
+            <thead><tr><th>#</th><th>Tag</th><th>Protocol</th><th>نوع</th></tr></thead>
+            <tbody id="outbound-subscription-body"></tbody>
+          </table>
+        </div>
+        <div id="outbound-subscription-cards" class="routing-rules-mobile"></div>
+      </div>
+    </section>
+  </div>
+  <section id="outbound-action-results" class="card outbound-action-results" hidden aria-live="polite">
+    <h2 class="card-title">نتیجه ایجاد اوتباند روی پنل‌ها</h2>
+    <p id="outbound-action-summary"></p>
+    <div id="outbound-action-rows" class="outbound-action-rows"></div>
+  </section>
+
+  <dialog id="outbound-create-dialog" class="outbound-create-dialog" dir="ltr" aria-labelledby="outbound-modal-title">
+    <form id="outbound-create-form" novalidate>
+      <div class="outbound-modal-header">
+        <h2 id="outbound-modal-title">+ Outbounds</h2>
+        <button type="button" class="outbound-modal-close" id="outbound-modal-close" aria-label="Close dialog">×</button>
+      </div>
+      <div class="outbound-modal-tabs" role="tablist" aria-label="Outbound editor">
+        <button type="button" id="outbound-tab-basics" class="outbound-modal-tab is-active" role="tab" aria-selected="true" aria-controls="outbound-basics">Basics</button>
+        <button type="button" id="outbound-tab-json" class="outbound-modal-tab" role="tab" aria-selected="false" aria-controls="outbound-json-tab">JSON</button>
+      </div>
+      <div class="outbound-modal-main">
+        <div id="outbound-basics" role="tabpanel" aria-labelledby="outbound-tab-basics">
+          <div class="outbound-form-row">
+            <label for="ob-protocol">Protocol</label>
+            <select id="ob-protocol" class="ob-input">
+              <option value="vless">vless</option><option value="vmess">vmess</option>
+              <option value="trojan">trojan</option><option value="shadowsocks">shadowsocks</option>
+              <option value="socks">socks</option><option value="http">http</option>
+              <option value="freedom">freedom</option><option value="blackhole">blackhole</option>
+            </select>
+          </div>
+          <div class="outbound-form-row">
+            <label for="ob-tag"><span class="ob-required">*</span> Tag</label>
+            <input id="ob-tag" class="ob-input" placeholder="unique-tag" required maxlength="120" autocomplete="off">
+          </div>
+          <div class="outbound-form-row ob-remote-only">
+            <label for="ob-send-through">Send Through</label>
+            <input id="ob-send-through" class="ob-input" placeholder="local IP (optional)" autocomplete="off">
+          </div>
+          <div class="outbound-form-row ob-remote-only">
+            <label for="ob-address"><span class="ob-required">*</span> Address</label>
+            <input id="ob-address" class="ob-input" placeholder="server.example.com" autocomplete="off">
+          </div>
+          <div class="outbound-form-row ob-remote-only">
+            <label for="ob-port"><span class="ob-required">*</span> Port</label>
+            <input id="ob-port" class="ob-input" type="number" min="1" max="65535" value="443">
+          </div>
+          <div class="outbound-form-row ob-account-id">
+            <label for="ob-id">ID</label>
+            <input id="ob-id" class="ob-input" placeholder="UUID" autocomplete="off">
+          </div>
+          <div class="outbound-form-row ob-vless-only">
+            <label for="ob-encryption">Encryption</label>
+            <input id="ob-encryption" class="ob-input" value="none" autocomplete="off">
+          </div>
+          <div class="outbound-form-row ob-vmess-only" hidden>
+            <label for="ob-vmess-security">Security</label>
+            <select id="ob-vmess-security" class="ob-input"><option value="auto">auto</option><option value="aes-128-gcm">aes-128-gcm</option><option value="chacha20-poly1305">chacha20-poly1305</option><option value="none">none</option></select>
+          </div>
+          <div class="outbound-form-row ob-credential" hidden>
+            <label for="ob-password">Password</label>
+            <input id="ob-password" class="ob-input" autocomplete="new-password" type="password">
+          </div>
+          <div class="outbound-form-row ob-ss-method" hidden>
+            <label for="ob-method">Method</label>
+            <select id="ob-method" class="ob-input"><option>aes-128-gcm</option><option>aes-256-gcm</option><option>chacha20-poly1305</option><option>2022-blake3-aes-128-gcm</option><option>2022-blake3-aes-256-gcm</option></select>
+          </div>
+          <div class="outbound-form-row ob-vless-only">
+            <label for="ob-reverse-tag">Reverse tag</label>
+            <input id="ob-reverse-tag" class="ob-input" placeholder="optional">
+          </div>
+          <div class="outbound-form-row ob-remote-only">
+            <label for="ob-network">Transmission</label>
+            <select id="ob-network" class="ob-input">
+              <option value="tcp">RAW</option><option value="ws">WebSocket (WS)</option>
+              <option value="grpc">gRPC</option><option value="httpupgrade">HTTPUpgrade</option>
+              <option value="xhttp">XHTTP</option>
+            </select>
+          </div>
+          <div class="outbound-form-row ob-tcp-only">
+            <label for="ob-http-obfs">HTTP Obfuscation</label>
+            <label class="ob-switch"><input type="checkbox" id="ob-http-obfs"><span></span></label>
+          </div>
+          <div class="outbound-form-row ob-http-obfs-row" hidden>
+            <label for="ob-obfs-host">HTTP Host</label>
+            <input id="ob-obfs-host" class="ob-input" placeholder="optional host">
+          </div>
+          <div class="outbound-form-row ob-network-options" hidden>
+            <label for="ob-path">Path / Service Name</label>
+            <input id="ob-path" class="ob-input" placeholder="/" autocomplete="off">
+          </div>
+          <div class="outbound-form-row ob-network-options" hidden>
+            <label for="ob-host">Host / Authority</label>
+            <input id="ob-host" class="ob-input" placeholder="optional">
+          </div>
+          <div class="outbound-form-row ob-remote-only">
+            <label>Security</label>
+            <div class="ob-security-buttons" role="group" aria-label="Connection Security">
+              <button type="button" class="is-active" data-security="none" aria-pressed="true">None</button>
+              <button type="button" data-security="tls" aria-pressed="false">TLS</button>
+              <button type="button" data-security="reality" aria-pressed="false">Reality</button>
+            </div>
+          </div>
+          <div class="outbound-form-row ob-security-options" hidden>
+            <label for="ob-sni">SNI / Server Name</label>
+            <input id="ob-sni" class="ob-input" placeholder="example.com">
+          </div>
+          <div class="outbound-form-row ob-security-options" hidden>
+            <label for="ob-fingerprint">Fingerprint</label>
+            <select id="ob-fingerprint" class="ob-input"><option value="chrome">chrome</option><option value="firefox">firefox</option><option value="safari">safari</option><option value="random">random</option></select>
+          </div>
+          <div class="outbound-form-row ob-reality-only" hidden>
+            <label for="ob-public-key">Public Key</label>
+            <input id="ob-public-key" class="ob-input" placeholder="Reality publicKey">
+          </div>
+          <div class="outbound-form-row ob-reality-only" hidden>
+            <label for="ob-short-id">Short ID</label>
+            <input id="ob-short-id" class="ob-input" placeholder="shortId">
+          </div>
+          <div class="outbound-form-row ob-reality-only" hidden>
+            <label for="ob-spider-x">Spider X</label>
+            <input id="ob-spider-x" class="ob-input" value="/">
+          </div>
+          <div class="outbound-form-row ob-remote-only">
+            <label for="ob-sockopts">Sockopts</label>
+            <label class="ob-switch"><input type="checkbox" id="ob-sockopts"><span></span></label>
+          </div>
+          <div class="outbound-form-row ob-sockopts-row" hidden>
+            <label for="ob-tcp-fast-open">TCP Fast Open</label>
+            <label class="ob-switch"><input type="checkbox" id="ob-tcp-fast-open"><span></span></label>
+          </div>
+          <div class="outbound-form-row ob-remote-only">
+            <label>TCP Masks</label>
+            <button type="button" class="ob-small-plus" id="ob-tcp-masks" title="Edit advanced TCP options in JSON">＋</button>
+          </div>
+        </div>
+        <div id="outbound-json-tab" role="tabpanel" aria-labelledby="outbound-tab-json" hidden>
+          <div class="ob-import-row" dir="ltr">
+            <input type="text" id="ob-import-link" class="ob-import-link" spellcheck="false" autocomplete="off" aria-label="Connection share link" placeholder="vmess://  vless://  trojan://  ss://  hysteria2://  wireguard://">
+            <button type="button" class="ob-import-button" id="ob-import-button">Import</button>
+          </div>
+          <p class="ob-import-note" id="ob-import-note">Import: VLESS، VMess، Trojan و Shadowsocks. تبدیل لینک روی مرورگر انجام می‌شود و تنظیمات بعد از بررسی قابل ویرایش‌اند.</p>
+          <p class="ob-json-help">Xray outbound JSON — اشیای خالی {} بدون تبدیل به [] حفظ می‌شوند.</p>
+          <textarea id="ob-json-editor" class="ob-json-editor" spellcheck="false" aria-label="Outbound JSON" dir="ltr" rows="22"></textarea>
+        </div>
+        <p id="ob-modal-error" class="ob-modal-error" role="status" aria-live="polite" hidden></p>
+        <div id="ob-create-results" class="ob-create-results" hidden aria-live="polite"></div>
+      </div>
+      <div class="outbound-modal-footer outbound-modal-footer-compact" dir="ltr">
+        <button type="button" class="btn btn-secondary" id="ob-modal-cancel">Close</button>
+        <button type="submit" class="btn btn-primary" id="ob-preview-submit">Create</button>
+      </div>
+    </form>
+  </dialog>
+</div>
+HTML;
     }
 
     /**
@@ -1758,7 +2013,7 @@ HTML;
                         <input type="checkbox" id="migration-xui-install-mode" value="offline" aria-describedby="migration-offline-hint">
                         <span>نصب آفلاین 3x-ui نسخه 3.4.2</span>
                     </label>
-                    <p class="muted form-hint migration-offline-choice-hint">پیش‌فرض نصب آنلاین فعلی است. با فعال‌کردن این گزینه، JaySub فایل رسمی را از سرور مدیریت با SCP به VPS مقصد منتقل می‌کند و بدون دانلود از GitHub روی مقصد نصب می‌کند.</p>
+                    <p id="migration-offline-hint" class="muted form-hint migration-offline-choice-hint">حالت آنلاین (پیش‌فرض): نصب‌کننده رسمی از GitHub روی VPS مقصد دریافت می‌شود. حالت آفلاین: بسته تأییدشده از JaySub با SCP منتقل می‌شود و GitHub در مقصد لازم نیست. هیچ‌کدام خودکار به روش دیگر تغییر نمی‌کنند. برای انتقال، ابزار sqlite3 باید از قبل روی مقصد نصب باشد.</p>
                     <p class="muted form-hint migration-offline-cache-status">وضعیت بسته روی JaySub: <strong>amd64:</strong> ' . $amd64Status . '؛ <strong>arm64:</strong> ' . $arm64Status . '</p>
                     <details class="migration-offline-upload" id="xui-offline-upload">
                     <summary class="muted form-hint">آپلود دستی بسته (اختیاری — فقط اگر cache JaySub خالی است)</summary>
