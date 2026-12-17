@@ -13,20 +13,21 @@ final class DashboardService
     public static function adminSummary(): array
     {
         $pdo = Database::pdo();
-        $customers = (int) $pdo->query('SELECT COUNT(*) FROM customers')->fetchColumn();
-        $active = (int) $pdo->query(
-            "SELECT COUNT(*) FROM customers WHERE is_active = 1 AND service_status = 'active'"
-        )->fetchColumn();
+        $customerCounts = $pdo->query(
+            "SELECT COUNT(*) AS customers, COALESCE(SUM(is_active = 1 AND service_status = 'active'),0) AS active FROM customers"
+        )->fetch();
+        $customers = (int) $customerCounts['customers'];
+        $active = (int) $customerCounts['active'];
         $services = (int) $pdo->query(
             "SELECT COUNT(*) FROM subscriptions WHERE status IN ('active', 'exhausted')"
         )->fetchColumn();
-        $panelsConnected = (int) $pdo->query(
-            "SELECT COUNT(*) FROM vpn_panels WHERE connection_status = 'connected'"
-        )->fetchColumn();
-        $totalTraffic = (int) $pdo->query(
-            'SELECT COALESCE(SUM(CAST(xui_inbound_up AS UNSIGNED) + CAST(xui_inbound_down AS UNSIGNED)), 0)
-             FROM vpn_panels WHERE is_active = 1'
-        )->fetchColumn();
+        $panelCounts = $pdo->query(
+            "SELECT COALESCE(SUM(connection_status = 'connected'),0) AS connected,
+             COALESCE(SUM(CASE WHEN is_active=1 THEN CAST(xui_inbound_up AS UNSIGNED) + CAST(xui_inbound_down AS UNSIGNED) ELSE 0 END),0) AS traffic
+             FROM vpn_panels"
+        )->fetch();
+        $panelsConnected = (int) $panelCounts['connected'];
+        $totalTraffic = (int) $panelCounts['traffic'];
 
         return [
             'customers' => $customers,
@@ -112,8 +113,7 @@ final class DashboardService
     {
         $sql = <<<'SQL'
 SELECT t.subscription_id, t.total_bytes, UNIX_TIMESTAMP(t.recorded_at) AS recorded_ts, t.id
-FROM subscriptions s
-INNER JOIN traffic_snapshots t ON t.subscription_id = s.id
+FROM traffic_snapshots t
 WHERE t.recorded_at >= FROM_UNIXTIME(:since)
 UNION ALL
 SELECT b.subscription_id, b.total_bytes, UNIX_TIMESTAMP(b.recorded_at) AS recorded_ts, b.id
