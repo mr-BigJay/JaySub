@@ -364,7 +364,7 @@ final class SshRemoteZip
             return ['ok' => false, 'error' => 'رمز/کلید SSH ذخیره‌شده قابل خواندن نیست.'];
         }
 
-        $sshOpts = self::sshOptionFlags($storageBase);
+        $sshOpts = self::sshOptionFlags($storageBase, $server);
         $authType = (string) ($server['auth_type'] ?? 'password');
         $remote = escapeshellarg($remotePath);
         $local = escapeshellarg($localPath);
