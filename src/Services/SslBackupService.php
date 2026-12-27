@@ -47,6 +47,12 @@ final class SslBackupService
         }
 
         $storageBase = (string) ($config['paths']['storage'] ?? dirname(__DIR__, 2) . '/storage');
+        try {
+            $server = ServerMonitor::endpoint($server);
+        } catch (\Throwable $e) {
+            SslServerService::markBackupResult($serverId, false, $e->getMessage());
+            throw $e;
+        }
         $result = SshRemoteZip::zipCertDirectory($server, $encryption, $storageBase);
         if (!$result['ok'] || !isset($result['body'])) {
             $msg = $result['error'] ?? 'SSH/zip ناموفق';
