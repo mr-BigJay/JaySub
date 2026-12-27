@@ -555,7 +555,14 @@ document.addEventListener('DOMContentLoaded', () => {
       if(current.length===1)return current[0];
       if(current.length>8||current.some(s=>!s.shared_edit_enabled))return null;
       const first=current[0], sig=ruleSignature(first);
-      if(current.some(s=>ruleSignature(s)!==sig))return null;
+      if(current.some(s=>ruleSignature(s)!==sig)){
+        const rows=current.map(s=>JSON.parse(ruleSignature(s)).map(r=>JSON.stringify(r)));
+        const rules=Array.from({length:Math.max(...rows.map(row=>row.length))},(_,i)=>({
+          protected:i<4 || current.some((s,n)=>!s.rules[i] || s.rules[i].protected || rows[n][i]!==rows[0][i])
+        }));
+        if(!rules.some((r,i)=>!r.protected && i>0 && !rules[i-1].protected))return null;
+        return {partial:true,rules};
+      }
       const common=key=>(first[key]||[]).filter(tag=>current.every(s=>(s[key]||[]).includes(tag)));
       return {...first,outbound_tags:common('outbound_tags'),balancer_tags:common('balancer_tags')};
     };
@@ -578,7 +585,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const fields=['source','sourcePort','network','protocol','attrs','ip','domain','user','port','inboundTag'];
     const lists=new Set(['source','protocol','ip','domain','user','inboundTag']);
     const openRule=(index=-1)=>{
-      if(!canEdit())return;
+      if(!canEdit()||single().partial)return;
       editIndex=index;
       const state=single();
       const raw=index<0?{}:draft[index].raw;
@@ -599,6 +606,14 @@ document.addEventListener('DOMContentLoaded', () => {
       byId('rm-json').value=index>=0?JSON.stringify(raw,null,2):'';
       dialog.showModal();
     };
+    const appendMoves=(head,card,i)=>{
+          const handle=editorButton('⠿',()=>{},false,'درگ برای تغییر اولویت');
+          handle.className+=' rm-drag';
+          handle.addEventListener('pointerdown',ev=>{if(!canEdit()||ev.button!==0)return;ev.preventDefault();handle.setPointerCapture(ev.pointerId);card.classList.add('rm-dragging');});
+          handle.addEventListener('pointerup',ev=>{if(!handle.hasPointerCapture(ev.pointerId))return;handle.releasePointerCapture(ev.pointerId);card.classList.remove('rm-dragging');const target=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('[data-rule-index]');if(target)move(i,Number(target.dataset.ruleIndex));});
+          handle.addEventListener('pointercancel',()=>card.classList.remove('rm-dragging'));
+          head.append(handle,editorButton('↑',()=>move(i,i-1),!allowedMove(i,i-1),'بالا'),editorButton('↓',()=>move(i,i+1),!allowedMove(i,i+1),'پایین'));
+    };
     const renderEditor=()=>{
       if(!draft)draft=single().rules.map((r,index)=>({index,raw:r.raw_json?JSON.parse(r.raw_json):r.raw,protected:r.protected}));
       status.textContent=(dirty?'تغییرات ذخیره نشده — ':'')+draft.length+' قانون · '+selected.size+' پنل انتخاب‌شده · چهار قانون اول و API/Metrics قفل';
@@ -608,12 +623,7 @@ document.addEventListener('DOMContentLoaded', () => {
         head.append(node('span','rm-priority',i+1),node('strong','rm-target',item.raw.outboundTag||item.raw.balancerTag||'—'));
         if(locked(i))head.append(node('span','rm-pill','🔒 ثابت'));
         else{
-          const handle=editorButton('⠿',()=>{},false,'درگ برای تغییر اولویت');
-          handle.className+=' rm-drag';
-          handle.addEventListener('pointerdown',ev=>{if(!canEdit()||ev.button!==0)return;ev.preventDefault();handle.setPointerCapture(ev.pointerId);card.classList.add('rm-dragging');});
-          handle.addEventListener('pointerup',ev=>{if(!handle.hasPointerCapture(ev.pointerId))return;handle.releasePointerCapture(ev.pointerId);card.classList.remove('rm-dragging');const target=document.elementFromPoint(ev.clientX,ev.clientY)?.closest('[data-rule-index]');if(target)move(i,Number(target.dataset.ruleIndex));});
-          handle.addEventListener('pointercancel',()=>card.classList.remove('rm-dragging'));
-          head.append(handle,editorButton('↑',()=>move(i,i-1),!allowedMove(i,i-1),'بالا'),editorButton('↓',()=>move(i,i+1),!allowedMove(i,i+1),'پایین'));
+          appendMoves(head,card,i);
         }
         card.append(head);
         const detail=node('details','rm-variant');detail.append(node('summary','rm-variant-summary','جزئیات قانون'));
@@ -632,7 +642,7 @@ document.addEventListener('DOMContentLoaded', () => {
     byId('rm-dialog-close')?.addEventListener('click',()=>dialog.close());
     byId('rm-dialog-cancel')?.addEventListener('click',()=>dialog.close());
     byId('rm-rule-form')?.addEventListener('submit',ev=>{
-      ev.preventDefault();if(!canEdit())return;
+      ev.preventDefault();if(!canEdit()||single().partial)return;
       try{
         const json=byId('rm-json').value.trim();let raw;
         if(json)raw=JSON.parse(json);
@@ -658,7 +668,7 @@ document.addEventListener('DOMContentLoaded', () => {
         let res;
         if(targets.length===1)res=await get('/admin/routing/api/panel/'+id+'/rules/save',{_csrf:csrf,revision:state.revision,draft:entries});
         else {
-          const response=await fetch('/admin/routing/api/selected/rules/save',{credentials:'same-origin',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({_csrf:csrf,targets,draft:entries})});
+          const response=await fetch('/admin/routing/api/selected/rules/save',{credentials:'same-origin',method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({_csrf:csrf,targets,draft:state.partial?{shared_order:draft.map(r=>r.index)}:entries})});
           res=await response.json();
           if(res.results?.length)showResults(res.results);
           if(!response.ok||!res.ok)throw Error(res.error||'ذخیره گروهی ناموفق');
@@ -669,7 +679,7 @@ document.addEventListener('DOMContentLoaded', () => {
       finally{operating=false;updateButtons();}
     });
     const updateButtons = () => {
-      if(add)add.disabled=!canEdit();
+      if(add)add.disabled=!canEdit()||!!single()?.partial;
       if(save)save.disabled=!canEdit()||!dirty;
       byId('rm-view-mode').textContent=canEdit()?(selected.size===1?'ویرایش تک‌پنل':'ویرایش مشترک '+selected.size+' پنل'):'نمای تجمیعی';
       preview.disabled = operating || loading || dirty || selected.size !== 8;
@@ -727,13 +737,19 @@ document.addEventListener('DOMContentLoaded', () => {
         errors.hidden=false; errors.append(node('p','rm-error',p.name+' — '+(states.get(p.id)?.error || 'خواندن ناموفق')));
       }
       if (!loaded.length) return;
-      if(canEdit()){renderEditor();return;}
-      if(chosen.length>1)status.textContent+=' برای ویرایش مشترک، تمام قوانین و ترتیب آنها باید یکسان و مجوز فعال باشد.';
+      const editor=canEdit()?single():null;
+      if(editor && !editor.partial){renderEditor();return;}
+      if(editor?.partial){
+        if(!draft)draft=editor.rules.map((r,index)=>({index,protected:r.protected}));
+        status.textContent=(dirty?'تغییرات ذخیره نشده — ':'')+'فقط قوانین مشترک مجاور جابه‌جا می‌شوند. قوانین اختصاصی هر پنل محفوظ می‌مانند.';
+       }else if(chosen.length>1){
+        status.textContent+=' برای جابه‌جایی، دو قانون مشترک مجاور و مجوز ویرایش همه پنل‌ها لازم است.';
+      }
       const max = Math.max(...loaded.map(p=>states.get(p.id).rules.length));
       for (let i=0;i<max;i++) {
         const priority=i+1, groups=new Map();
         for (const p of loaded) {
-          const rule=states.get(p.id).rules[i];
+          const rule=states.get(p.id).rules[editor?.partial?draft[i].index:i];
           const key=rule ? JSON.stringify(canonical(rule.raw || rule)) : '__missing__';
           if(!groups.has(key))groups.set(key,{rule,names:[]});
           groups.get(key).names.push(p.name);
@@ -743,7 +759,10 @@ document.addEventListener('DOMContentLoaded', () => {
         head.append(node('span','rm-priority',priority),node('strong','',priority<=4?'قانون ثابت':priority===5?'اولویت بالاتر':priority===6?'اولویت پایین‌تر':'قانون مسیریابی'));
         const shared=groups.size===1 && loaded.length===chosen.length && [...groups.values()][0].rule;
         head.append(node('span','rm-pill',shared?'مشترک '+loaded.length+'/'+chosen.length:groups.size>1?'متفاوت':'اطلاعات ناقص'));
-        if(priority<=4) head.append(node('span','rm-lock','🔒'));
+        if(editor?.partial && (allowedMove(i,i-1)||allowedMove(i,i+1))){
+          card.dataset.ruleIndex=String(i);
+          appendMoves(head,card,i);
+        }else if(priority<=4 || editor?.partial) head.append(node('span','rm-lock','🔒'));
         card.append(head);
         for(const {rule,names} of groups.values()){
           const detail=node('details','rm-variant');
@@ -837,7 +856,7 @@ document.addEventListener('DOMContentLoaded', () => {
         showResults(res.results||[]);
         operationStatus.textContent=res.critical?'هشدار بحرانی: بازگردانی کامل نشده است.':res.stopped?'عملیات متوقف شد؛ نتایج هر پنل را بررسی کنید.':'عملیات پایان یافت؛ نتایج را بررسی کنید.';
       }catch(e){operationStatus.textContent=e.message+' — وضعیت پنل‌ها را بررسی کنید.';}
-      finally{operating=false;states=new Map();await loadSelected();updateButtons();}
+      finally{operating=false;draft=null;states=new Map();await loadSelected();updateButtons();}
     });
     loadFleet();
   }
