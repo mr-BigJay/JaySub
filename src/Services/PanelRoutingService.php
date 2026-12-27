@@ -244,6 +244,11 @@ final class PanelRoutingService
         $left = XraySettingJson::decodeRoot($a)->routing->rules ?? null;
         $right = XraySettingJson::decodeRoot($b)->routing->rules ?? null;
         if (!is_array($left) || !is_array($right)) return false;
+        return self::sameRules($left, $right);
+    }
+
+    private static function sameRules(array $left, array $right): bool
+    {
         // Canonicalize keys but keep list order and JSON object/array types.
         $normalize = static function (mixed $v) use (&$normalize): mixed {
             if (is_object($v)) {
@@ -255,6 +260,38 @@ final class PanelRoutingService
         };
         return json_encode($normalize($left), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION)
             === json_encode($normalize($right), JSON_THROW_ON_ERROR | JSON_PRESERVE_ZERO_FRACTION);
+    }
+
+    /** The order is padded with fixed missing slots up to the longest selected list. */
+    public static function buildSharedOrder(string $baseline, string $raw, array $order): string
+    {
+        $base = XraySettingJson::decodeRoot($baseline)->routing->rules ?? null;
+        $rules = XraySettingJson::decodeRoot($raw)->routing->rules ?? null;
+        if (!is_array($base) || !is_array($rules) || !array_is_list($order)
+            || count($order) > 500 || count($order) < max(count($base), count($rules))) {
+            throw new \InvalidArgumentException('ترتیب نامعتبر');
+        }
+        // A move may never cross a missing, different or protected row.
+        $segment = [];
+        $group = 0;
+        foreach ($order as $i => $source) {
+            if ($i < 4 || !isset($base[$i], $rules[$i])
+                || !self::sameRules([$base[$i]], [$rules[$i]])
+                || XrayRoutingRules::isProtectedRoutingRule(json_decode(json_encode($rules[$i], JSON_THROW_ON_ERROR), true, 512, JSON_THROW_ON_ERROR))) {
+                if ($source !== $i) throw new \InvalidArgumentException('قانون ثابت یا متفاوت است');
+                ++$group;
+                continue;
+            }
+            $segment[$i] = $group;
+        }
+        $entries = [];
+        foreach ($order as $i => $source) {
+            if (!is_int($source) || ($source !== $i && (!isset($segment[$source]) || $segment[$source] !== $segment[$i]))) {
+                throw new \InvalidArgumentException('عبور از قانون ثابت یا اختصاصی مجاز نیست');
+            }
+            if ($i < count($rules)) $entries[] = ['index' => $source];
+        }
+        return self::buildDraftConfig($raw, $entries);
     }
 
     /** One draft, explicitly selected panel IDs, full preflight and compensating rollback. */
@@ -283,9 +320,13 @@ final class PanelRoutingService
                 if (!($parsed['xraySettingPersistable'] ?? false) || $raw==='' || !hash_equals(hash('sha256',$raw),$revision)) {
                     throw new \RuntimeException("پنل {$id} تغییر کرده یا قابل ذخیره نیست؛ بروزرسانی کنید");
                 }
-                if ($baseline!==null && !self::orderedRulesMatch($baseline,$raw)) throw new \RuntimeException("ترتیب یا محتوای قوانین پنل {$id} متفاوت است");
                 $baseline ??= $raw;
-                $next=self::buildDraftConfig($raw,$draft);
+                if (array_keys($draft) === ['shared_order'] && is_array($draft['shared_order'])) {
+                    $next = self::buildSharedOrder($baseline, $raw, $draft['shared_order']);
+                } else {
+                    if (!self::orderedRulesMatch($baseline,$raw)) throw new \RuntimeException("ترتیب یا محتوای قوانین پنل {$id} متفاوت است");
+                    $next=self::buildDraftConfig($raw,$draft);
+                }
                 $validation=XrayRoutingRules::validateRulesForConfig(
                     XraySettingJson::configArrayForValidation(XraySettingJson::decodeRoot($raw)),
                     XraySettingJson::rulesFromRoot(XraySettingJson::decodeRoot($next)),
