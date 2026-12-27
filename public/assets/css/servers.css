@@ -1,58 +1,93 @@
-.admin-content:has(#sv){max-width:1450px}
-#sv{--line:#2b354e;--soft:#aab8d2;--panel:#11182b;--green:#4adea1;color:#f5f6ff;font-size:14px;line-height:1.75;overflow-wrap:anywhere}
-#sv :where(div,section,button,input,select){min-width:0;box-sizing:border-box}
-#sv h2,#sv h3,#sv p{margin:0}
-#sv h2{font-size:1.45rem}
-#sv h3{font-size:1rem}
-#sv button,#sv select,#sv input{font:inherit;color:inherit;background:#182139;border:1px solid #394866;border-radius:11px;padding:8px 13px;min-height:43px;cursor:pointer;max-width:100%}
-#sv input{cursor:text;width:100%}
-#sv button:hover,#sv :focus-visible{border-color:#a980ff}
-#sv button:focus-visible{outline:2px solid #b89aff}
-#sv .sv-primary,#sv-list button[aria-current=true]{background:linear-gradient(115deg,#49229d,#6927df);border-color:#9059ec;color:white;font-weight:700}
-.sv-box{background:linear-gradient(140deg,#151d32,var(--panel));border:1px solid var(--line);border-radius:17px;padding:18px;display:grid;align-content:start;gap:14px}
-.sv-line,.sv-bar,#sv-counts,#sv-list button{display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap}
-.sv-bar{margin:16px 0}
-#sv #sv-q{max-width:340px;background:#0d1426}
-#sv-counts span,.sv-tag{padding:3px 10px;border-radius:40px;font-size:13px;font-weight:600;white-space:nowrap}
-#sv .good{color:var(--green);background:#10372e}
-#sv .bad,#sv details{color:#ff95ae;background:#411d30}
-#sv .pending{color:#ffd184;background:#392c22}
-.sv-grid,.sv-metrics,.sv-pair,#sv-detail,#sv-list,#sv-form{display:grid;gap:14px;align-items:start}
-.sv-grid{grid-template-columns:clamp(210px,25%,310px) minmax(0,1fr)}
-.sv-metrics{grid-template-columns:repeat(3,minmax(0,1fr))}
-.sv-pair{grid-template-columns:repeat(2,minmax(0,1fr))}
-#sv-list{gap:9px}
-#sv-list button{width:100%;background:#0e1527;border-color:var(--line);padding:13px;font-weight:700}
-#sv small,#sv-plot output{color:var(--soft);font-size:12px}
-#sv .sv-copy{direction:ltr;color:#e3ddff;background:transparent;padding:5px 9px}
-.sv-metric{text-align:center;align-self:stretch;gap:7px;grid-template-rows:auto auto 1fr auto}
-.sv-metric strong{font-size:1.5rem}
-#sv progress{appearance:none;border:0;width:100%;height:8px;border-radius:10px;background:#303b55;overflow:hidden}
-#sv progress::-webkit-progress-bar{background:#303b55}
-#sv progress::-webkit-progress-value{background:var(--green);border-radius:10px}
-#sv progress::-moz-progress-bar{background:var(--green)}
-#sv-plot svg{width:100%;display:block;touch-action:pan-y;cursor:crosshair}
-#sv-plot output{display:block;text-align:center;margin-top:8px}
-#sv details{padding:10px 14px;border-radius:10px}
-#sv summary{cursor:pointer}
-#sv pre{white-space:pre-wrap;overflow-wrap:anywhere;font:13px/1.8 monospace;max-height:180px;overflow:auto;unicode-bidi:plaintext}
-#sv-dialog{background:var(--panel);color:inherit;border:1px solid #47587b;border-radius:18px;width:min(420px,92vw);padding:22px}
-#sv-dialog::backdrop{background:#040714c9;backdrop-filter:blur(4px)}
-#sv-back{display:none}
-@media(max-width:1050px){.sv-box{padding:12px}.sv-grid,.sv-metrics,.sv-pair{gap:9px}#sv #sv-q{max-width:none}.sv-metric{padding:10px 5px}}
-@media(max-width:760px){
-.admin-content:has(#sv){padding:12px;padding-bottom:calc(20px + env(safe-area-inset-bottom))}
-.sv-grid,.sv-pair{grid-template-columns:100%}
-#sv.sv-open .sv-overview,#sv.sv-open .sv-list,#sv:not(.sv-open) #sv-detail{display:none}
-#sv-back{display:block;justify-self:start}
-#sv-counts{width:100%;gap:5px}
-#sv-counts span{padding:3px 7px;font-size:12px}
-#sv input{font-size:16px}
-#sv .sv-metric small{font-size:10px}
-#sv .sv-metric{font-size:11px}
-#sv .sv-metric strong{font-size:1.18rem}
-#sv .sv-line button,#sv select{padding:6px 9px;font-size:13px}
-#sv-detail{animation:sv-in .18s ease-out}
+<?php
+declare(strict_types=1);
+
+namespace App\View;
+
+use App\Services\ServerMonitor;
+
+
+final class ServerPage
+{
+    public static function render(array $panels,array $servers,string $csrf,bool $tls=false,string $notice=''): string
+    {
+        $e = static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $linked = array_column($servers,null,'vpn_panel_id');
+        if (!$tls) {
+            $data = [];
+            foreach ($panels as $p) {
+                $id = (int)$p['id'];
+                $s = $linked[$id] ?? null;
+                $m = ServerMonitor::read($id);
+                $data[] = [
+                    'id'=>$id, 'name'=>$p['name'], 'host'=>parse_url($p['base_url'],PHP_URL_HOST),
+                    'configured'=>!!$s, 'active'=>!empty($s['is_active']),
+                    'user'=>$s['ssh_username'] ?? 'root', 'port'=>(int)($s['ssh_port'] ?? 22),
+                    'stats'=>array_intersect_key($m, array_flip(['time','ok','ip','ping','started','load','ram','cpu','disk','mem','addresses','history','error']))
+                ];
+            }
+            $json = json_encode($data, JSON_HEX_TAG|JSON_HEX_AMP|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+            $html = '<section id="sv" dir="rtl"><script type="application/json" id="sv-data">'.$json.'</script>'
+                .($notice ? '<p role="status">'.$e($notice).'</p>' : '');
+            return $html.<<<HTML
+<div class="sv-overview">
+  <div class="sv-line"><h2>سرورها</h2><button class="sv-primary" id="sv-all">↻ بررسی همه</button></div>
+  <div class="sv-bar sv-box"><div id="sv-counts"></div><input id="sv-q" type="search" placeholder="جستجوی نام، دامنه یا IP" aria-label="جستجوی سرورها"></div>
+</div>
+<div class="sv-grid">
+  <div class="sv-list sv-box"><h3>فهرست سرورها</h3><div id="sv-list"></div></div>
+  <div id="sv-detail"></div>
+</div>
+<dialog id="sv-dialog" aria-label="تنظیمات SSH">
+<form action="/admin/servers" method="post" id="sv-form">
+{$csrf}<input type="hidden" name="panel">
+<div class="sv-line"><h3>تنظیمات SSH · <bdi id="sv-name"></bdi></h3><button type="button" id="sv-close" aria-label="بستن">×</button></div>
+<label>نام کاربری<input dir="ltr" name="user" required value="root"></label>
+<label>پورت<input dir="ltr" type="number" name="port" min="1" max="65535" required value="22"></label>
+<label>رمز عبور<input dir="ltr" name="password" type="password" autocomplete="new-password"></label>
+<small>برای حفظ رمز یا کلید قبلی این فیلد را خالی بگذارید.</small>
+<div id="sv-confirm" hidden>
+<strong>تایید هویت سرور</strong>
+<p>اثر انگشت را با اطلاعات معتبر ارائه‌دهنده سرور تطبیق دهید. در صورت مغایرت، پنجره را ببندید.</p>
+<code dir="ltr" id="sv-endpoint"></code>
+<code dir="ltr" id="sv-fingerprint"></code>
+</div>
+<p id="sv-feedback" role="status"></p>
+<button id="sv-save" class="sv-primary" name="action" value="save">ذخیره و تست اتصال</button>
+</form></dialog></section>
+HTML;
+        }
+        $hint = 'انقضای گواهی ارائه‌شده روی پورت پنل · تمدید خودکار دامنه‌های فعال از ۲۱ روز مانده به انقضا با acme.sh و تنظیمات نصب x-ui';
+        $out = '<p class="muted">'.$hint.'</p>'.($notice ? '<p class="alert">'.$e($notice).'</p>' : '');
+        $out .= '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px;align-items:start">';
+        foreach ($panels as $p) {
+            $id = (int)$p['id'];
+            $s = $linked[$id] ?? null;
+            $m = ServerMonitor::read($id);
+            $fresh = time()-($m['time'] ?? 0)<36*3600;
+            $out .= '<section id="server-'.$id.'" class="ui-card stack" style="padding:18px;overflow-wrap:anywhere;scroll-margin-top:90px"><h3>'.$e($p['name']).'</h3>';
+            $out .= '<div dir="ltr">'.$e(parse_url($p['base_url'],PHP_URL_HOST)).' · '.$e($m['ip'] ?? '—').'</div>';
+            $out .= '<small class="muted">آخرین بررسی · '.(isset($m['time'])?date('Y/m/d H:i',$m['time']):'انجام نشده').'</small>';
+            $form = '<form class="stack" method="post" action="/admin/servers">'.$csrf.'<input type="hidden" name="panel" value="'.$id.'">';
+            if ($tls) {
+                $days = isset($m['expires']) ? (int)floor(($m['expires']-time())/86400) : null;
+                if ($days!==null) {
+                    $out .= '<strong style="color:'.($days>21?'#34d399':'#fbbf24').'">'.($days<0?'منقضی شده':$days.' روز باقی مانده').' · '.date('Y/m/d H:i',$m['expires']).'</strong>';
+                }
+                $out .= '<span>'.$e($m['tlsError'] ?? '').'</span>';
+                if (!empty($s['is_active']) && (!$fresh || empty($m['ok']))) $out .= '<small>تمدید نیازمند اتصال موفق SSH است</small>';
+                if (empty($s['is_active'])) $out .= '<span>تمدید غیرفعال · اتصال SSH را تنظیم کنید</span>';
+                if (!empty($m['renewed'])) $out .= '<small>'.date('Y/m/d H:i',$m['renewed']).' · '.$e($m['renew']).'</small>';
+                $out .= '<a href="/admin/servers#server-'.$id.'">تنظیمات اتصال</a>'.$form.'<input type="hidden" name="status" value="1">';
+            }
+            $out .= '<button class="btn btn-secondary" name="action" value="check">بررسی اکنون</button></form></section>';
+        }
+        return $out.'</div>';
+    }
 }
-@keyframes sv-in{from{opacity:.3;transform:translateY(6px)}}
-@media(prefers-reduced-motion:reduce){#sv-detail{animation:none}}
+
+#sv-confirm{padding:12px;background:#332a21;border:1px solid #8e683b;border-radius:12px;color:#ffddab}
+#sv-confirm code{display:block;overflow-wrap:anywhere;user-select:all;text-align:left;margin-top:8px;color:white}
+#sv-feedback{white-space:pre-wrap;overflow-wrap:anywhere}
+#sv-feedback:empty{display:none}
+#sv-dialog{max-height:90dvh;overflow-y:auto}
+#sv button:disabled{opacity:.55;cursor:wait}
