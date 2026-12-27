@@ -63,6 +63,10 @@ final class MigrationJobStore
         if ($json === false) {
             throw new \RuntimeException('ذخیره job ناموفق');
         }
-        file_put_contents($path, $json, LOCK_EX);
+        $tmp = tempnam(dirname($path),'migration-');
+        if (!$tmp || file_put_contents($tmp,$json)!==strlen($json) || !rename($tmp,$path)) {
+            if ($tmp) @unlink($tmp);
+            throw new \RuntimeException('ذخیره وضعیت انتقال ناموفق بود');
+        }
     }
 }

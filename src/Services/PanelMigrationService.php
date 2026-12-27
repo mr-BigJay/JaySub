@@ -11,8 +11,10 @@ final class PanelMigrationService
     /** @param array<string, mixed> $config */
     public static function execute(string $jobId, array $config, Encryption $encryption): void
     {
+        $guard = fopen(MigrationJobStore::path($config,$jobId).'.lock','c');
+        if (!$guard || !flock($guard,LOCK_EX|LOCK_NB)) return;
         $job = MigrationJobStore::load($config, $jobId);
-        if ($job === null) {
+        if ($job === null || ($job['status'] ?? '') !== 'queued') {
             return;
         }
 
@@ -20,6 +22,8 @@ final class PanelMigrationService
         self::touch($job, $config);
 
         try {
+            $exclusive = fopen(MigrationJobStore::directory($config).'/transfer.lock','c');
+            if (!$exclusive || !flock($exclusive,LOCK_EX|LOCK_NB)) throw new \RuntimeException('انتقال دیگری در حال اجراست');
             self::runSteps($job, $config, $encryption);
             if (($job['migration_outcome'] ?? '') === 'verified_only') {
                 $job['status'] = 'partial';
@@ -27,7 +31,9 @@ final class PanelMigrationService
                 self::log($job, $summary);
             } else {
                 $job['status'] = 'done';
-                self::log($job, 'انتقال با موفقیت تمام شد.');
+                try { ServerMonitor::check((int)$job['panel_id'],$config,$encryption,false); }
+                catch (\Throwable) { self::log($job,'وضعیت سرور جدید را از بخش سرورها بررسی کنید.'); }
+                self::log($job, 'انتقال تکمیل و سرور جدید ثبت شد. رکورد DNS دامنه را با مقصد تطبیق دهید.');
             }
         } catch (\Throwable $e) {
             $job['status'] = 'error';
@@ -35,6 +41,7 @@ final class PanelMigrationService
             self::setStep($job, (string) ($job['current_step'] ?? ''), 'error', $e->getMessage());
         }
 
+        unset($job['target_secret_encrypted']);
         MigrationJobStore::save($config, $job);
     }
 
@@ -61,11 +68,41 @@ final class PanelMigrationService
             throw new \RuntimeException('سرور SSL مبدأ یافت نشد.');
         }
 
+        if ((int)$source['vpn_panel_id']!==$panelId || MigrationSwitch::revision($source)!==($job['source_revision'] ?? '')) {
+            throw new \RuntimeException('مبدأ تغییر کرده است؛ انتقال را دوباره شروع کنید');
+        }
+        $dir = SshRemoteZip::sshStateDirectory(self::storageBase($config));
+        $pinLock = fopen(PanelHostKey::pin($dir,$panelId).'.lock','c');
+        if (!$pinLock || !flock($pinLock,LOCK_EX|LOCK_NB)) throw new \RuntimeException('ویرایش SSH در حال اجراست');
+        $monitorLock = ServerMonitor::migrationLock($panelId);
+        $state = ServerMonitor::read($panelId);
+        $ip = $target['host'];
+        $sourceIp = $state['pending_ip'] ?? ($state['ip'] ?? $source['host']);
+        if (empty($state['ok']) && $sourceIp === $ip && filter_var($source['host'],FILTER_VALIDATE_IP)) {
+            $sourceIp = $source['host'];
+        }
+        if (!filter_var($ip,FILTER_VALIDATE_IP) || MigrationSwitch::sameMachine($source+['current'=>$sourceIp,'addresses'=>$state['addresses'] ?? ''],$ip)) {
+            throw new \RuntimeException('آدرس مقصد با مبدأ یا یکی از IPهای آن یکسان است');
+        }
+        $source = ServerMonitor::endpoint($source, $sourceIp);
+        $key = (string)($job['target_key'] ?? '');
+        PanelHostKey::fingerprint($key);
+        $sourcePin = PanelHostKey::pin($dir,$panelId);
+        if (is_file($sourcePin) && str_contains((string)file_get_contents($sourcePin),'ssh-ed25519 '.$key)) {
+            throw new \RuntimeException('کلید مقصد با مبدأ یکی است؛ هویت سرور جدید را بررسی کنید');
+        }
+        $target['host_alias'] = 'jaysub-panel-'.$panelId;
+        $target['candidate_file'] = $dir.'/migration-'.MigrationTargetSnapshot::sanitizeJobId($job['id']).'.known_hosts';
+        $line = $target['host_alias'].' ssh-ed25519 '.$key."\n";
+        if (file_put_contents($target['candidate_file'],$line,LOCK_EX)!==strlen($line)) throw new \RuntimeException('ثبت کلید موقت ناموفق بود');
+        register_shutdown_function(static fn()=>@unlink($target['candidate_file']));
+
         $backupPath = BackupService::latestBackupPath($config, $panelId);
         if ($backupPath === null) {
             throw new \RuntimeException('بک‌آپی برای این پنل روی JaySub نیست — یک‌بار از منوی بک‌آپ یا worker بک‌آپ بگیرید.');
         }
 
+        XuiMigrationRestore::assertLocalSqliteBackup($backupPath);
         // 1) SSH به VPS جدید
         self::beginStep($job, 'ssh_target', $config);
         $ping = SshRemoteZip::runRemoteShell(
@@ -186,6 +223,8 @@ final class PanelMigrationService
                 $backupPath,
                 $jobIdForSnapshot,
             );
+            MigrationSwitch::apply($job,$source,$target,$certPath,$dir);
+            $job['target_snapshot_status'] = 'committed';
         } catch (\Throwable $e) {
             self::rollbackTargetSnapshot($job, $target, $encryption, $config, $jobIdForSnapshot);
             throw $e;
@@ -226,8 +265,11 @@ final class PanelMigrationService
                 throw new \RuntimeException('فایل موقت ایجاد نشد.');
             }
             $localArchive = $tmp . $ext;
-            rename($tmp, $localArchive);
-            file_put_contents($localArchive, $archive['body']);
+            if (!rename($tmp,$localArchive) || file_put_contents($localArchive,$archive['body'])!==strlen($archive['body'])) {
+                @unlink($tmp);
+                @unlink($localArchive);
+                throw new \RuntimeException('ذخیره نسخه موقت گواهی ناموفق بود');
+            }
         } else {
             $storedSsl = SslBackupService::latestBackupFilePath(
                 $config,
@@ -248,7 +290,7 @@ final class PanelMigrationService
             );
         }
 
-        $remoteArchive = '/tmp/jaysub-certs' . $ext;
+        $remoteArchive = '/tmp/jaysub-certs-' . $jobIdForSnapshot . $ext;
         $up = SshRemoteZip::uploadLocalFile($target, $encryption, $localArchive, $remoteArchive, self::storageBase($config));
         if ($archive['ok'] ?? false) {
             @unlink($localArchive);
@@ -298,8 +340,7 @@ final class PanelMigrationService
         self::assertRemoteShellSuccess($dbSsl, 'تطابق مسیرها و جفت cert/key در دیتابیس x-ui');
         self::log($job, 'تنظیمات پنل از بک‌آپ اعمال شد — همان مسیر/کاربر پنل قبلی (DNS را به IP جدید بزنید).');
         self::finishStep($job, 'restore_backup', $config);
-        $job['target_snapshot_status'] = 'committed';
-        self::touch($job, $config);
+
     }
 
     /**

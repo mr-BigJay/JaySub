@@ -119,6 +119,7 @@ final class Layout
             : '';
         $serverAssets = $active === 'servers'
             ? '<link rel="stylesheet" href="'.Assets::url('css/servers.css').'"><script defer src="'.Assets::url('js/servers.js').'"></script>' : '';
+        if ($active === 'ssl_backup') $serverAssets = '<link rel="stylesheet" href="'.Assets::url('css/certificates.css').'">';
         $tehranNow = Format::tehranNow();
         $tehranTime = $tehranNow->format('H:i');
         $tehranIso = $tehranNow->format('c');
@@ -894,7 +895,7 @@ HTML;
         }
         $totalServers = count($servers);
 
-        return '<div class="sub-mgmt-page ssl-backup-page">' . $flashHtml
+        return '<div class="sub-mgmt-page ssl-backup-page'.($activeTab==='status'?' cert-page':'').'">' . $flashHtml
             . '<section class="ui-card sub-mgmt-hero sub-mgmt-panels-hero">'
             . '<div class="sub-mgmt-hero-icon ssl-backup-hero-icon" aria-hidden="true">🔒</div>'
             . '<div class="sub-mgmt-hero-main">'

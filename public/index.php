@@ -1334,12 +1334,17 @@ if ($uri === '/admin/servers' && $method === 'POST') {
     $id = (int)($_POST['panel'] ?? 0);
     $enc = app_encryption($config);
     try {
-        if (($_POST['action'] ?? '') === 'save') ServerMonitor::save($id, $_POST, $enc);
+        if (($_POST['action'] ?? '') === 'save') {
+            $result = \App\Services\PanelHostKey::enroll($id, $_POST, $enc, $config['paths']['storage'] ?? null);
+            if (!empty($result['challenge'])) Response::json($result);
+        }
         ServerMonitor::check($id, $config, $enc);
         if (($_SERVER['HTTP_X_JAYSUB_CHECK'] ?? '') === '1') Response::json(['ok'=>true]);
         Session::set('server_message', 'بررسی انجام شد. نتیجه را در کارت سرور ببینید.');
     } catch (\Throwable $e) {
-        if (($_SERVER['HTTP_X_JAYSUB_CHECK'] ?? '') === '1') Response::json(['ok'=>false],409);
+        if (($_SERVER['HTTP_X_JAYSUB_CHECK'] ?? '') === '1') {
+            Response::json(['ok'=>false,'error'=>get_class($e) === RuntimeException::class ? $e->getMessage() : 'خطا در بررسی اتصال یا ذخیره اطلاعات'],409);
+        }
         Session::set('server_message', $e instanceof \PDOException ? 'خطای ذخیره اطلاعات' : $e->getMessage());
     }
     Response::redirect(!empty($_POST['status']) ? '/admin/ssl-backup?tab=status' : '/admin/servers#server-'.$id);
@@ -1539,6 +1544,7 @@ if ($uri === '/admin/migration/status' && $method === 'GET') {
     if ($job === null) {
         Response::json(['error' => 'not found'], 404);
     }
+    unset($job['target_secret_encrypted'], $job['target_key'], $job['source_revision']);
     Response::json($job);
 }
 
@@ -1572,6 +1578,17 @@ if ($uri === '/admin/migration' && $method === 'GET') {
     }
 }
 
+if ($uri === '/admin/migration/identity' && $method === 'POST') {
+    requireAdmin();
+    requireCsrf();
+    try {
+        $target = \App\Services\MigrationSwitch::identity($_POST);
+        Response::json(['ok'=>true,'ip'=>$target['ip'],'fingerprint'=>$target['fingerprint'],'token'=>$target['token']]);
+    } catch (\Throwable $e) {
+        Response::json(['ok'=>false,'error'=>'هویت مقصد دریافت نشد. IP، پورت و دسترسی SSH را بررسی کنید.'],422);
+    }
+}
+
 if ($uri === '/admin/migration' && $method === 'POST') {
     requireAdmin();
     requireCsrf();
@@ -1588,6 +1605,16 @@ if ($uri === '/admin/migration' && $method === 'POST') {
         Session::set('flash_admin', $msg);
         Response::redirect('/admin/migration');
     }
+    try {
+        $identity = \App\Services\MigrationSwitch::identity($_POST);
+        if (!hash_equals($identity['token'],(string)($_POST['target_approval'] ?? ''))) {
+            throw new RuntimeException('تایید هویت مقصد لازم است');
+        }
+        $host = $identity['ip'];
+    } catch (\Throwable $e) {
+        Session::set('flash_admin','تایید کلید مقصد ناموفق بود. دوباره بررسی کنید.');
+        Response::redirect('/admin/migration');
+    }
     $jobId = bin2hex(random_bytes(16));
     $job = [
         'id' => $jobId,
@@ -1596,6 +1623,8 @@ if ($uri === '/admin/migration' && $method === 'POST') {
         'panel_id' => $panelId,
         'source_ssl_server_id' => $sslId,
         'target_host' => $host,
+        'target_key' => $identity['key'],
+        'source_revision' => \App\Services\MigrationSwitch::revision($sslRow),
         'target_port' => max(1, min(65535, (int) ($_POST['target_port'] ?? 22))),
         'target_user' => trim((string) ($_POST['target_user'] ?? 'root')),
         'target_auth_type' => ($_POST['target_auth_type'] ?? '') === 'key' ? 'key' : 'password',

@@ -22,7 +22,7 @@ final class ServerPage
                     'id'=>$id, 'name'=>$p['name'], 'host'=>parse_url($p['base_url'],PHP_URL_HOST),
                     'configured'=>!!$s, 'active'=>!empty($s['is_active']),
                     'user'=>$s['ssh_username'] ?? 'root', 'port'=>(int)($s['ssh_port'] ?? 22),
-                    'stats'=>array_intersect_key($m, array_flip(['time','ok','ip','ping','started','load','ram','cpu','disk','mem','addresses','history','error']))
+                    'stats'=>array_intersect_key($m, array_flip(['time','ok','ip','pending_ip','ping','started','load','ram','cpu','disk','mem','addresses','history','error']))
                 ];
             }
             $json = json_encode($data, JSON_HEX_TAG|JSON_HEX_AMP|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
@@ -45,35 +45,62 @@ final class ServerPage
 <label>پورت<input dir="ltr" type="number" name="port" min="1" max="65535" required value="22"></label>
 <label>رمز عبور<input dir="ltr" name="password" type="password" autocomplete="new-password"></label>
 <small>برای حفظ رمز یا کلید قبلی این فیلد را خالی بگذارید.</small>
-<button class="sv-primary" name="action" value="save">ذخیره و تست اتصال</button>
+<div id="sv-confirm" hidden>
+<strong>تایید هویت سرور</strong>
+<p>اثر انگشت را با اطلاعات معتبر ارائه‌دهنده سرور تطبیق دهید. در صورت مغایرت، پنجره را ببندید.</p>
+<code dir="ltr" id="sv-endpoint"></code>
+<code dir="ltr" id="sv-fingerprint"></code>
+</div>
+<p id="sv-feedback" role="status"></p>
+<button id="sv-save" class="sv-primary" name="action" value="save">ذخیره و تست اتصال</button>
 </form></dialog></section>
 HTML;
         }
-        $hint = 'انقضای گواهی ارائه‌شده روی پورت پنل · تمدید خودکار دامنه‌های فعال از ۲۱ روز مانده به انقضا با acme.sh و تنظیمات نصب x-ui';
-        $out = '<p class="muted">'.$hint.'</p>'.($notice ? '<p class="alert">'.$e($notice).'</p>' : '');
-        $out .= '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px;align-items:start">';
-        foreach ($panels as $p) {
-            $id = (int)$p['id'];
-            $s = $linked[$id] ?? null;
+        return self::certificates($panels,$linked,$csrf);
+    }
+
+    private static function certificates(array $panels,array $linked,string $csrf): string
+    {
+        $e = static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
+        $now = time();
+        $items = [];
+        $counts = ['bad'=>0,'soon'=>0,'valid'=>0];
+        foreach ($panels as $panel) {
+            $id = (int)$panel['id'];
             $m = ServerMonitor::read($id);
-            $fresh = time()-($m['time'] ?? 0)<36*3600;
-            $out .= '<section id="server-'.$id.'" class="ui-card stack" style="padding:18px;overflow-wrap:anywhere;scroll-margin-top:90px"><h3>'.$e($p['name']).'</h3>';
-            $out .= '<div dir="ltr">'.$e(parse_url($p['base_url'],PHP_URL_HOST)).' · '.$e($m['ip'] ?? '—').'</div>';
-            $out .= '<small class="muted">آخرین بررسی · '.(isset($m['time'])?date('Y/m/d H:i',$m['time']):'انجام نشده').'</small>';
-            $form = '<form class="stack" method="post" action="/admin/servers">'.$csrf.'<input type="hidden" name="panel" value="'.$id.'">';
-            if ($tls) {
-                $days = isset($m['expires']) ? (int)floor(($m['expires']-time())/86400) : null;
-                if ($days!==null) {
-                    $out .= '<strong style="color:'.($days>21?'#34d399':'#fbbf24').'">'.($days<0?'منقضی شده':$days.' روز باقی مانده').' · '.date('Y/m/d H:i',$m['expires']).'</strong>';
-                }
-                $out .= '<span>'.$e($m['tlsError'] ?? '').'</span>';
-                if (!empty($s['is_active']) && (!$fresh || empty($m['ok']))) $out .= '<small>تمدید نیازمند اتصال موفق SSH است</small>';
-                if (empty($s['is_active'])) $out .= '<span>تمدید غیرفعال · اتصال SSH را تنظیم کنید</span>';
-                if (!empty($m['renewed'])) $out .= '<small>'.date('Y/m/d H:i',$m['renewed']).' · '.$e($m['renew']).'</small>';
-                $out .= '<a href="/admin/servers#server-'.$id.'">تنظیمات اتصال</a>'.$form.'<input type="hidden" name="status" value="1">';
-            }
-            $out .= '<button class="btn btn-secondary" name="action" value="check">بررسی اکنون</button></form></section>';
+            $s = $linked[$id] ?? [];
+            $expiry = (int)($m['expires'] ?? 0);
+            $fresh = $now-($m['time'] ?? 0)<36*3600;
+            $days = (int)floor(($expiry-$now)/86400);
+            $tlsError = $m['tlsError'] ?? '';
+            $tone = !$fresh || $tlsError || $expiry<=$now ? 'bad' : ($expiry-$now<=21*86400?'soon':'valid');
+            ++$counts[$tone];
+            $label = !$fresh ? 'نیاز به بررسی' : ($tlsError || !$expiry ? 'خطای گواهی' : ($expiry<=$now?'منقضی':($tone==='soon'?'نزدیک انقضا':'معتبر')));
+            $left = !$expiry ? '—' : ($expiry<=$now?'پایان اعتبار':($days===0?'کمتر از یک روز':$days.' روز'));
+            $ssh = empty($s['is_active']) ? 'غیرفعال' : (!$fresh || empty($m['ok'])?'نیاز به بررسی':'متصل');
+            $when = static fn($ts)=>$ts ? date('Y/m/d · H:i',$ts) : '—';
+            $detail = [];
+            if ($tlsError) $detail[] = $tlsError;
+            if (!empty($m['pending_ip'])) $detail[] = 'در انتظار تغییر DNS به '.$m['pending_ip'];
+            if (!empty($m['renewed'])) $detail[] = $when($m['renewed']).' · '.($m['renew'] ?? '');
+            $domain = parse_url($panel['base_url'],PHP_URL_HOST);
+            $items[] = ['rank'=>array_search($tone,['bad','soon','valid'],true),'expiry'=>$expiry,'html'=>
+                '<article class="cert-item cert-'.$tone.'"><header><bdi>'.$e($panel['name']).'</bdi><span>● '.$label.'</span></header>'
+                .'<div class="cert-address" dir="ltr">'.$e($domain).'<br><small>'.$e($m['ip'] ?? '—').'</small></div>'
+                .'<div class="cert-left"><strong>'.$left.'</strong> اعتبار باقی‌مانده</div>'
+                .'<dl><div><dt>انقضا</dt><dd dir="ltr">'.$when($expiry).'</dd></div>'
+                .'<div><dt>آخرین بررسی</dt><dd dir="ltr">'.$when($m['time'] ?? 0).'</dd></div>'
+                .'<div><dt>اتصال SSH</dt><dd>'.$ssh.'</dd></div></dl>'
+                .($detail?'<details><summary>جزئیات وضعیت</summary><p>'.$e(implode(' · ',$detail)).'</p></details>':'')
+                .'<footer><a href="/admin/servers#server-'.$id.'">تنظیمات اتصال</a>'
+                .'<form action="/admin/servers" method="post">'.$csrf.'<input type="hidden" name="panel" value="'.$id.'">'
+                .'<input type="hidden" name="status" value="1"><button class="btn btn-secondary btn-sm">↻ بررسی اکنون</button></form></footer></article>'];
         }
-        return $out.'</div>';
+        usort($items,static fn($a,$b)=>[$a['rank'],$a['expiry']]<=>[$b['rank'],$b['expiry']]);
+        return '<section class="cert-board"><h2>وضعیت گواهی‌ها</h2>'
+            .'<div class="cert-totals"><span class="cert-valid"><b>'.$counts['valid'].'</b> معتبر</span>'
+            .'<span class="cert-soon"><b>'.$counts['soon'].'</b> نزدیک انقضا</span><span class="cert-bad"><b>'.$counts['bad'].'</b> نیاز به بررسی</span></div>'
+            .'<p>تمدید خودکار دامنه‌های واجد شرایط از ۲۱ روز مانده به انقضا · زمان‌ها به وقت تهران</p>'
+            .'<div class="cert-grid">'.(implode('',array_column($items,'html')) ?: 'پنلی ثبت نشده است.').'</div></section>';
     }
 }

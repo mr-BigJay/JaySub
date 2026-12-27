@@ -398,7 +398,9 @@ document.addEventListener('DOMContentLoaded', () => {
     if (targetHost) targetHost.addEventListener('input', updateReview);
 
     if (form) {
-      form.addEventListener('submit', (e) => {
+      form.addEventListener('submit', async (e) => {
+        e.preventDefault();
+        if (startBtn?.disabled) return;
         if (!validateStep(1)) {
           e.preventDefault();
           setWizardStep(1);
@@ -411,6 +413,22 @@ document.addEventListener('DOMContentLoaded', () => {
         }
         syncOfflineInstallModeField();
         prepareWizardSubmit();
+        const body = new FormData();
+        const names = ['_csrf','source_ssl_server_id','target_host','target_port','target_user'];
+        names.forEach(k=>body.set(k,form.elements.namedItem(k).value));
+        if(startBtn) startBtn.disabled=true;
+        try {
+          const r=await fetch('/admin/migration/identity',{method:'POST',body});
+          const d=await r.json();
+          if(!r.ok || !d.ok) throw new Error(d.error||'بررسی مقصد ناموفق بود');
+          if(names.some(k=>form.elements.namedItem(k).value!==body.get(k))) throw new Error('آدرس یا کاربر تغییر کرد. دوباره بررسی کنید.');
+          if(!window.confirm('اثر انگشت را با اطلاعات معتبر سرور جدید تطبیق دهید.\n'+d.ip+' · ED25519\n'+d.fingerprint+'\nپس از بازیابی موفق، مقصد جایگزین مبدأ در سرورها و بکاپ SSL می‌شود. ادامه می‌دهید؟'))return;
+          const approval=document.createElement('input');
+          approval.type='hidden'; approval.name='target_approval'; approval.value=d.token;
+          form.append(approval);
+          HTMLFormElement.prototype.submit.call(form);
+        }catch(err){window.alert(err.message);}
+        finally{syncWizardFields();if(startBtn)startBtn.disabled=false;}
       });
     }
 
@@ -432,9 +450,10 @@ document.addEventListener('DOMContentLoaded', () => {
         if (st === 'ok' || st === 'skipped') done += 1;
         if (st === 'running') hasRunning = true;
         const cls = 'migration-step migration-step-' + st;
-        const msg = s.message ? '<span class="migration-step-msg">' + s.message + '</span>' : '';
+        const safe=value=>String(value).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;');
+        const msg = s.message ? '<span class="migration-step-msg">' + safe(s.message) + '</span>' : '';
         return '<li class="' + cls + '">' + stepIcon(st) + '<span class="migration-step-text"><strong>'
-          + (s.label || s.id) + '</strong>' + msg + '</span></li>';
+          + safe(s.label || s.id) + '</strong>' + msg + '</span></li>';
       }).join('');
       if (logEl) {
         const lines = Array.isArray(job.log) ? job.log.map((e) => (e.line || '')) : [];

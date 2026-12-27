@@ -94,8 +94,22 @@ final class SshRemoteZip
         $stateDir = self::sshStateDirectory($storageBase);
         $known = $stateDir . '/known_hosts';
 
+        $id = (int)($server['vpn_panel_id'] ?? 0);
+        if (isset($server['candidate_file'])) {
+            $known = $server['candidate_file'];
+        } elseif ($id > 0 && isset($server['host_alias'])) {
+            $pin = PanelHostKey::pin($stateDir,$id);
+            if (is_link($pin)) throw new \RuntimeException('مسیر کلید نامعتبر است');
+            if (is_file($pin)) {
+                $known = $pin;
+                $server['host_alias'] = 'jaysub-panel-'.$id;
+            }
+        }
         $alias = isset($server['host_alias']) ? '-o HostKeyAlias='.escapeshellarg($server['host_alias']).' ' : '';
-        $strict = !empty($server['require_known']) ? 'yes' : 'accept-new';
+        $strict = $alias !== '' || !empty($server['require_known']) ? 'yes' : 'accept-new';
+        if ($alias !== '') $alias .= '-o UpdateHostKeys=no -o NumberOfPasswordPrompts=1 ';
+        if (isset($server['candidate_file']) && $server['auth_type'] === 'password') $alias .= '-o PubkeyAuthentication=no ';
+        if ($known !== $stateDir.'/known_hosts') $alias .= '-o HostKeyAlgorithms=ssh-ed25519 ';
         return $alias . sprintf(
             '-o ServerAliveInterval=10 -o ServerAliveCountMax=2 -o StrictHostKeyChecking=%s -o UserKnownHostsFile=%s -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20',
             $strict, escapeshellarg($known)
@@ -263,7 +277,7 @@ final class SshRemoteZip
         }
         if (str_contains($stderr, 'REMOTE HOST IDENTIFICATION HAS CHANGED')
             || str_contains($stderr, 'Host key verification failed')) {
-            return 'کلید SSH ناشناخته یا متفاوت است. اثر انگشت کلید را از کنسول سرور تایید و ورودی مربوط به همین سرور را در storage/ssl-ssh/known_hosts بررسی کنید.';
+            return 'کلید SSH ناشناخته یا متفاوت است. در تنظیمات SSH روی ذخیره و تست اتصال بزنید و اثر انگشت را تطبیق دهید.';
         }
         if (str_contains($stderr, 'Permission denied') && str_contains($stderr, '.ssh')) {
             return 'خطای SSH روی JaySub (known_hosts). پوشه storage/ssl-ssh باید برای www-data قابل نوشتن باشد. جزئیات: ' . mb_substr($stderr, 0, 400);
@@ -350,7 +364,7 @@ final class SshRemoteZip
             return ['ok' => false, 'error' => 'رمز/کلید SSH ذخیره‌شده قابل خواندن نیست.'];
         }
 
-        $sshOpts = self::sshOptionFlags($storageBase);
+        $sshOpts = self::sshOptionFlags($storageBase, $server);
         $authType = (string) ($server['auth_type'] ?? 'password');
         $remote = escapeshellarg($remotePath);
         $local = escapeshellarg($localPath);

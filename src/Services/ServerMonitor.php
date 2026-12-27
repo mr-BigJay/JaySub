@@ -18,7 +18,7 @@ final class ServerMonitor
         return json_decode((string)@file_get_contents(self::path($id)), true) ?: [];
     }
 
-    private static function write(int $id, array $data): void
+    public static function replaceState(int $id, array $data): void
     {
         $path = self::path($id);
         $tmp = tempnam(dirname($path), 'check');
@@ -44,11 +44,26 @@ final class ServerMonitor
         return $ip;
     }
 
+    public static function migrationLock(int $id)
+    {
+        $path = self::path($id);
+        if (!is_dir(dirname($path))) @mkdir(dirname($path),0700,true);
+        $lock = fopen($path.'.lock','c');
+        if (!$lock || !flock($lock,LOCK_EX|LOCK_NB)) throw new RuntimeException('بررسی سرور در حال اجراست؛ مجدد تلاش کنید');
+        return $lock;
+    }
+
+    public static function connectionIp(int $id,string $domain): string
+    {
+        $pending = self::read($id)['pending_ip'] ?? '';
+        return filter_var($pending,FILTER_VALIDATE_IP) ? $pending : self::resolve($domain);
+    }
+
     public static function endpoint(array $server, ?string $ip = null): array
     {
         if (empty($server['panel_base_url'])) return $server;
         $domain = self::domain($server['panel_base_url']);
-        $ip ??= self::resolve($domain);
+        $ip ??= self::connectionIp((int)($server['vpn_panel_id'] ?? 0),$domain);
         $anchor = trim($server['host']);
         if (!preg_match('/^[a-zA-Z0-9._:-]+$/D', $anchor) || !preg_match('/^[a-zA-Z_][a-zA-Z0-9_.-]*$/D',$server['ssh_username'])) {
             throw new RuntimeException('شناسه SSH نامعتبر است');
@@ -125,7 +140,11 @@ final class ServerMonitor
                 'day'=>$daily ? $today : ($old['day'] ?? ''),'renewed'=>$old['renewed'] ?? 0,'renew'=>$old['renew'] ?? ''];
             try {
                 $domain = self::domain($p['base_url']);
-                $ip = $state['ip'] = self::resolve($domain);
+                $ip = $state['ip'] = self::connectionIp($id,$domain);
+                if (!empty($old['pending_ip'])) {
+                    try { $dns = self::resolve($domain); } catch (RuntimeException) { $dns = ''; }
+                    if ($dns !== $ip) $state['pending_ip'] = $ip;
+                }
                 $state['ping'] = 'نامشخص';
                 if (is_executable('/usr/bin/ping') && function_exists('exec')) {
                     exec('/usr/bin/ping -n -c1 -W2 '.escapeshellarg($ip).' 2>&1',$lines,$rc);
@@ -181,10 +200,10 @@ SH;
                 if (!empty($old['expires']) && $state['renewed'] && $state['expires'] > $old['expires']) {
                     $state['renew'] = 'گواهی جدید روی پنل تایید شد';
                 }
-                if ($daily && $state['ok'] && self::due($state['expires'],$state['renewed'],time()) && !filter_var($domain,FILTER_VALIDATE_IP)) {
+                if ($daily && empty($state['pending_ip']) && $state['ok'] && self::due($state['expires'],$state['renewed'],time()) && !filter_var($domain,FILTER_VALIDATE_IP)) {
                     $state['renewed'] = time();
                     $state['renew'] = 'در انتظار تایید';
-                    self::write($id,$state);
+                    self::replaceState($id,$state);
                     $state['renew'] = self::renew($server,$domain,$config,$enc);
                     $before = $state['expires'];
                     sleep(5);
@@ -192,7 +211,7 @@ SH;
                     if ($state['expires'] > $before) $state['renew'] = 'تمدید و نصب تایید شد';
                 }
             } catch (\Throwable $e) { $state['tlsError'] = $e->getMessage(); }
-            self::write($id,$state);
+            self::replaceState($id,$state);
         } finally { fclose($lock); }
     }
 
