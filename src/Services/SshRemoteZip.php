@@ -263,9 +263,7 @@ final class SshRemoteZip
         }
         if (str_contains($stderr, 'REMOTE HOST IDENTIFICATION HAS CHANGED')
             || str_contains($stderr, 'Host key verification failed')) {
-            return 'کلید SSH این VPS عوض شده (معمولاً بعد از rebuild). روی سرور JaySub اجرا کنید: '
-                . 'ssh-keygen -f storage/ssl-ssh/known_hosts -R «IP-سرور-جدید» — سپس انتقال را دوباره بزنید. '
-                . '(نسخهٔ جدید JaySub این کار را خودکار هم انجام می‌دهد.)';
+            return 'کلید SSH ناشناخته یا متفاوت است. اثر انگشت کلید را از کنسول سرور تایید و ورودی مربوط به همین سرور را در storage/ssl-ssh/known_hosts بررسی کنید.';
         }
         if (str_contains($stderr, 'Permission denied') && str_contains($stderr, '.ssh')) {
             return 'خطای SSH روی JaySub (known_hosts). پوشه storage/ssl-ssh باید برای www-data قابل نوشتن باشد. جزئیات: ' . mb_substr($stderr, 0, 400);
