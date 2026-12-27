@@ -37,6 +37,17 @@ final class PanelHostKey
         return (string)$out;
     }
 
+    public static function scan(string $ip, int $port): string
+    {
+        if (!filter_var($ip,FILTER_VALIDATE_IP) || $port<1 || $port>65535) throw new RuntimeException('آدرس یا پورت مقصد نامعتبر است');
+        $scan = self::readCommand(['ssh-keyscan','-T','6','-p',(string)$port,'-t','ed25519',$ip]);
+        if (!preg_match('/^\S+\s+ssh-ed25519\s+([A-Za-z0-9+\/=]+)$/m',$scan,$match)) {
+            throw new RuntimeException('کلید ED25519 دریافت نشد. پورت، دسترسی شبکه و نصب ssh-keyscan را بررسی کنید.');
+        }
+        $key = $match[1];
+        return $key;
+    }
+
     // Only the admin Save action can enroll a new key. Scheduled checks never replace pins.
     public static function enroll(int $id,array $input,Encryption $enc,?string $base): array
     {
@@ -56,12 +67,8 @@ final class PanelHostKey
             }
             if ($old && !$old['is_active']) throw new RuntimeException('ابتدا سرور را در بخش بکاپ SSL فعال کنید');
             $domain = ServerMonitor::domain($panel['base_url']);
-            $ip = ServerMonitor::resolve($domain);
-            $scan = self::readCommand(['ssh-keyscan','-T','6','-p',(string)$port,'-t','ed25519',$ip]);
-            if (!preg_match('/^\S+\s+ssh-ed25519\s+([A-Za-z0-9+\/=]+)$/m',$scan,$match)) {
-                throw new RuntimeException('کلید ED25519 دریافت نشد. پورت، دسترسی شبکه و نصب ssh-keyscan را بررسی کنید.');
-            }
-            $key = $match[1];
+            $ip = ServerMonitor::connectionIp($id,$domain);
+            $key = self::scan($ip,$port);
             $fp = self::fingerprint($key);
             $alias = 'jaysub-panel-'.$id;
             $line = "$alias ssh-ed25519 $key\n";
