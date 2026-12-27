@@ -1334,12 +1334,17 @@ if ($uri === '/admin/servers' && $method === 'POST') {
     $id = (int)($_POST['panel'] ?? 0);
     $enc = app_encryption($config);
     try {
-        if (($_POST['action'] ?? '') === 'save') ServerMonitor::save($id, $_POST, $enc);
+        if (($_POST['action'] ?? '') === 'save') {
+            $result = \App\Services\PanelHostKey::enroll($id, $_POST, $enc, $config['paths']['storage'] ?? null);
+            if (!empty($result['challenge'])) Response::json($result);
+        }
         ServerMonitor::check($id, $config, $enc);
         if (($_SERVER['HTTP_X_JAYSUB_CHECK'] ?? '') === '1') Response::json(['ok'=>true]);
         Session::set('server_message', 'بررسی انجام شد. نتیجه را در کارت سرور ببینید.');
     } catch (\Throwable $e) {
-        if (($_SERVER['HTTP_X_JAYSUB_CHECK'] ?? '') === '1') Response::json(['ok'=>false],409);
+        if (($_SERVER['HTTP_X_JAYSUB_CHECK'] ?? '') === '1') {
+            Response::json(['ok'=>false,'error'=>get_class($e) === RuntimeException::class ? $e->getMessage() : 'خطا در بررسی اتصال یا ذخیره اطلاعات'],409);
+        }
         Session::set('server_message', $e instanceof \PDOException ? 'خطای ذخیره اطلاعات' : $e->getMessage());
     }
     Response::redirect(!empty($_POST['status']) ? '/admin/ssl-backup?tab=status' : '/admin/servers#server-'.$id);
