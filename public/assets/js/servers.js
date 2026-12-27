@@ -91,6 +91,7 @@
     $('period').onchange=e=>{period=+e.target.value;chart();};
     chart();
     $('edit').onclick=()=>{
+      if(busy)return;
       form.reset();
       $('name').textContent=s.name;
       for(const [key,val] of Object.entries({panel:s.id,user:s.user,port:s.port}))form.elements.namedItem(key).value=val;
@@ -120,7 +121,49 @@
   }
   $('all').onclick=()=>check(rows);
   $('close').onclick=()=>$('dialog').close();
-  $('dialog').onclose=()=>form.reset();
+  let approval='',saving=false;
+  function resetApproval(){
+    approval='';
+    $('confirm').hidden=true;
+    $('save').textContent='ذخیره و تست اتصال';
+    $('feedback').textContent='';
+  }
+  form.oninput=resetApproval;
+  $('dialog').oncancel=e=>{if(saving)e.preventDefault();};
+  $('dialog').onclose=()=>{form.reset();resetApproval();};
+  form.onsubmit=async e=>{
+    e.preventDefault();
+    if(saving || busy)return;
+    const body=new FormData(form);
+    body.set('action','save');
+    if(approval)body.set('approve_key',approval);
+    saving=true;
+    const fields=[...form.querySelectorAll('button,input')];
+    fields.forEach(x=>x.disabled=true);
+    $('feedback').textContent='در حال بررسی هویت و اتصال…';
+    try{
+      const response=await fetch('/admin/servers',{method:'POST',body,headers:{'X-JaySub-Check':'1'}});
+      const result=await response.json();
+      resetApproval();
+      if(result.challenge){
+        approval=result.token;
+        $('endpoint').textContent=result.domain+' · '+result.ip+' : '+result.port;
+        $('fingerprint').textContent='ED25519 '+result.fingerprint;
+        $('confirm').hidden=false;
+        $('save').textContent='اثر انگشت را تایید می‌کنم · اتصال و ذخیره';
+        $('confirm').scrollIntoView({block:'nearest'});
+      }else if(response.ok && result.ok){
+        location.replace('/admin/servers#server-'+body.get('panel'));
+        location.reload();
+      }else $('feedback').textContent=result.error||'ذخیره ناموفق بود';
+    }catch{
+      resetApproval();
+      $('feedback').textContent='پاسخ دریافت نشد. وضعیت اتصال را دوباره بررسی کنید.';
+    }finally{
+      saving=false;
+      fields.forEach(x=>x.disabled=false);
+    }
+  };
   root.addEventListener('click',async e=>{
     const b=e.target.closest('button');
     if(!b)return;
