@@ -36,7 +36,7 @@ function start(fail=false, edit=false, shared=false, mismatch=false,bell=false){
     const id=Number(url.split('/').at(-2));
     return {ok:!(fail&&id===2),json:async()=>fail&&id===2?{ok:false,error:'offline'}:{ok:true,rules:data[id],edit_enabled:edit,shared_edit_enabled:shared,revision:'rev'}};
   },window:{confirm:()=>edit}});
-  return {get,requests};
+  return {get,requests,document};
 }
 const settle=()=>new Promise(resolve=>setImmediate(resolve));
 test('selected panels group identical full rules at actual priority and show differences',async()=>{
@@ -120,4 +120,21 @@ test('six standard panels and two Bell panels reorder only shared neighbors',asy
   const payload=JSON.parse(requests.find(r=>r.method==='POST').body);
   assert.equal(payload.targets.length,8);
   assert.deepEqual(payload.draft,{shared_order:[0,1,2,3,5,4,6,7]});
+});
+
+test('mixed drag rejects a private target and accepts a shared neighbor',async()=>{
+  const {get,document}=start(false,true,true,false,true);await settle();
+  const cards=get('rm-rules').children;
+  const handle=cards[4].children[0].children[3];
+  handle.hasPointerCapture=()=>true;
+  handle.releasePointerCapture=()=>{};
+  cards[4].classList={remove(){}};
+  const drop=i=>{
+    document.elementFromPoint=()=>({closest:()=>({dataset:{ruleIndex:String(i)}})});
+    handle.handlers.pointerup({pointerId:1});
+  };
+  drop(6);
+  assert.equal(get('rm-save').disabled,true);
+  drop(5);
+  assert.equal(get('rm-save').disabled,false);
 });
