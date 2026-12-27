@@ -142,7 +142,11 @@ awk '/^btime /{print $2}' /proc/stat
 awk '{print $1}' /proc/loadavg
 awk '/MemTotal:/{t=$2}/MemAvailable:/{a=$2}END{if(t)printf "%.0f\n",100*(t-a)/t;else print "-"}' /proc/meminfo
 awk -F'[: ]+' 'NR>2 && $0 !~ /lo:/ {sub(/^ +/,"");n+=$2+$10} END{printf "%.0f\n",n}' /proc/net/dev
-ip -o addr show scope global | awk '{print $4}' | paste -sd, -
+if a=$(ip -o addr show scope global 2>/dev/null); then
+  printf '%s\n' "$a" | awk '{print $4}' | paste -sd, -
+else
+  hostname -I 2>/dev/null || echo '-'
+fi
 SH;
                 $r = SshRemoteZip::runRemoteShell($server,$enc,'sh -c '.escapeshellarg($probe),20,$config['paths']['storage'] ?? null);
                 if (!$r['ok']) throw new RuntimeException(mb_substr($r['error'] ?? 'خطای SSH',0,240));
