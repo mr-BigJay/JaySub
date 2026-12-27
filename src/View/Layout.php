@@ -24,6 +24,7 @@ final class Layout
         'notifications' => 'اعلان‌ها',
         'telegram' => 'ربات تلگرام',
         'backup' => 'بک‌آپ',
+        'servers' => 'سرورها',
         'ssl_backup' => 'بکاپ ssl',
         'migration' => 'انتقال',
         'settings' => 'تنظیمات',
@@ -59,11 +60,17 @@ final class Layout
             'notifications' => '/admin/notifications',
             'telegram' => '/admin/telegram',
             'backup' => '/admin/backup',
+            'servers' => '/admin/servers',
             'ssl_backup' => '/admin/ssl-backup',
             'migration' => '/admin/migration',
             'settings' => '/admin/settings',
         ];
+        $issues = \App\Services\ServerMonitor::issues();
+        if ($active === 'dashboard' && $issues) {
+            $content = '<a href="/admin/servers" class="alert alert-error" style="display:block;margin-bottom:12px">● '.$issues.' سرور قطع یا بدون بررسی اخیر · مشاهده</a>'.$content;
+        }
         foreach (self::ADMIN_NAV as $key => $label) {
+            if ($key === 'servers' && $issues) $label .= ' <b style="background:#be123c;color:white;border-radius:20px;padding:1px 8px">'.$issues.'</b>';
             $href = $paths[$key] ?? '#';
             $cls = $key === $active ? 'active' : '';
             $navHtml .= '<a class="sidebar-link ' . $cls . '" href="' . $href . '"><span class="ico">' . self::adminIcon($key) . '</span>' . $label . '</a>';
@@ -813,11 +820,12 @@ HTML;
         string $csrfField,
         bool $openAddModal = false,
     ): string {
-        if (!in_array($activeTab, ['files', 'servers'], true)) {
+        if (!in_array($activeTab, ['files', 'servers', 'status'], true)) {
             $activeTab = 'files';
         }
         $tabDefs = [
             'files' => ['label' => 'آخرین', 'icon' => 'doc'],
+            'status' => ['label' => 'وضعیت', 'icon' => 'clock'],
             'servers' => ['label' => 'سرورها', 'icon' => 'clock'],
         ];
         $nav = '';
@@ -846,6 +854,8 @@ HTML;
             }
             $body = '<h2 class="backup-hub-section-title">' . self::backupHubSvg('doc') . ' آخرین بکاپ‌های SSL</h2>'
                 . '<div class="backup-hub-list">' . $list . '</div>';
+        } elseif ($activeTab === 'status') {
+            $body = ServerPage::render($panels, $servers, $csrfField, true);
         } elseif ($activeTab === 'servers') {
             $list = '';
             $i = 0;
@@ -1474,6 +1484,13 @@ HTML;
                 'tone' => 'cyan',
             ],
             [
+                'href' => '/admin/servers',
+                'title' => 'سرورها',
+                'desc' => 'اتصال SSH، آدرس‌ها و مصرف روزانه',
+                'icon' => 'backup',
+                'tone' => 'cyan',
+            ],
+            [
                 'href' => '/admin/ssl-backup',
                 'title' => 'بکاپ SSL',
                 'desc' => 'zip هفتگی پوشه /root/cert از سرورها (SSH)',
@@ -1707,6 +1724,7 @@ HTML;
             'notifications' => '🔔',
             'telegram' => '✈',
             'backup' => '💾',
+            'servers' => '▤',
             'ssl_backup' => '🔒',
             'migration' => '⇄',
             'settings' => '⚙',
