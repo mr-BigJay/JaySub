@@ -101,4 +101,31 @@ final class RoutingSaveGuardTest extends TestCase
         $root->routing->rules=array_reverse($root->routing->rules);
         self::assertFalse(\App\Services\PanelRoutingService::orderedRulesMatch($a,json_encode($root)));
     }
+
+    public function testMixedOrderPreservesEachPanelsOwnRules(): void
+    {
+        $base = $this->draftFixture();
+        $bell = json_decode($base);
+        $rules = &$bell->routing->rules;
+        [$rules[2], $rules[3]] = [$rules[3], $rules[2]];
+        $rules[] = (object)['type'=>'field', 'outboundTag'=>'DEIR'];
+        $order = [0,1,2,3,5,4,6];
+        foreach ([$base, json_encode($bell)] as $raw) {
+            $result = \App\Services\PanelRoutingService::buildSharedOrder($base, $raw, $order);
+            $expected = json_decode($raw);
+            $list = &$expected->routing->rules;
+            [$list[4], $list[5]] = [$list[5], $list[4]];
+            self::assertEquals($expected, json_decode($result));
+        }
+    }
+
+    public function testMixedOrderRejectsJumpAcrossPrivateRow(): void
+    {
+        $root = json_decode($this->draftFixture());
+        $root->routing->rules[] = (object)['type'=>'field', 'outboundTag'=>'C'];
+        $base = json_encode($root);
+        $root->routing->rules[5]->outboundTag = 'DEIR';
+        $this->expectException(\InvalidArgumentException::class);
+        \App\Services\PanelRoutingService::buildSharedOrder($base, json_encode($root), [0,1,2,3,6,5,4]);
+    }
 }
