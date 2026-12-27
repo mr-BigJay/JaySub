@@ -12,7 +12,7 @@ class El {
   addEventListener(name,fn){this.handlers[name]=fn;}
   querySelectorAll(tag){return this.children.flatMap(c=>[...(c.tag===tag?[c]:[]),...c.querySelectorAll(tag)]);}
 }
-function start(fail=false, edit=false, shared=false, mismatch=false){
+function start(fail=false, edit=false, shared=false, mismatch=false,bell=false){
   const els=new Map(), page=new El(), requests=[];
   const get=id=>{if(!els.has(id))els.set(id,new El());return els.get(id);};
   const document={querySelector:()=>page,getElementById:get,createElement:tag=>new El(tag)};
@@ -23,10 +23,16 @@ function start(fail=false, edit=false, shared=false, mismatch=false){
   };
   if(edit)data[1]=Array.from({length:6},(_,i)=>rule({type:'field',outboundTag:'target'+i}));
   if(shared){data[2]=data[1].slice();if(mismatch)[data[2][4],data[2][5]]=[data[2][5],data[2][4]];}
+  if(bell){
+    data[1].push(rule({outboundTag:'Sadra2054'}));
+    for(let i=2;i<=8;i++)data[i]=data[1].slice();
+    for(const id of [7,8])data[id].splice(6,0,rule({outboundTag:'DEIR'}));
+    [data[8][2],data[8][3]]=[data[8][3],data[8][2]];
+  }
   vm.runInNewContext(block,{document,fetch:async(url,opts)=>{
     requests.push({url,method:opts.method||'GET',body:opts.body});
     if(url.endsWith('/rules/save'))return {ok:true,json:async()=>({ok:true,msg:'saved'})};
-    if(url.endsWith('/panels'))return {ok:true,json:async()=>({ok:true,panels:[{id:1,name:'A'},{id:2,name:'B'}]})};
+    if(url.endsWith('/panels'))return {ok:true,json:async()=>({ok:true,panels:Object.keys(data).map(id=>({id:Number(id),name:'Panel '+id}))})};
     const id=Number(url.split('/').at(-2));
     return {ok:!(fail&&id===2),json:async()=>fail&&id===2?{ok:false,error:'offline'}:{ok:true,rules:data[id],edit_enabled:edit,shared_edit_enabled:shared,revision:'rev'}};
   },window:{confirm:()=>edit}});
@@ -97,4 +103,21 @@ test('different order or a failed read blocks shared edits',async()=>{
     assert.equal(get('rm-save').disabled,true);
     assert.ok(requests.every(r=>r.method==='GET'));
   }
+});
+
+test('six standard panels and two Bell panels reorder only shared neighbors',async()=>{
+  const {get,requests}=start(false,true,true,false,true);await settle();
+  const cards=()=>get('rm-rules').children;
+  assert.equal(get('rm-loaded').textContent,'8/8');
+  assert.equal(get('rm-add').disabled,true);
+  assert.equal(cards()[6].children.length,3);
+  assert.equal(cards()[7].children.length,3);
+  assert.equal(cards()[5].children[0].children.at(-1).disabled,true);
+  cards()[4].children[0].children.at(-1).handlers.click();
+  assert.equal(cards()[4].children[1].children[0].children[0].textContent,'target5');
+  assert.equal(get('rm-save').disabled,false);
+  await get('rm-save').handlers.click();
+  const payload=JSON.parse(requests.find(r=>r.method==='POST').body);
+  assert.equal(payload.targets.length,8);
+  assert.deepEqual(payload.draft,{shared_order:[0,1,2,3,5,4,6,7]});
 });
