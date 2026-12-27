@@ -31,6 +31,8 @@ use App\Services\TelegramService;
 use App\Services\TrafficSyncService;
 use App\Services\BackupService;
 use App\Services\SslBackupService;
+use App\Services\ServerMonitor;
+use App\View\ServerPage;
 use App\Services\SslServerService;
 use App\Services\MigrationJobStore;
 use App\Services\PanelMigrationService;
@@ -1319,6 +1321,28 @@ if ($uri === '/admin/backup/download' && $method === 'GET') {
     exit;
 }
 
+if ($uri === '/admin/servers' && $method === 'GET') {
+    requireAdmin();
+    $notice = (string)Session::get('server_message');
+    Session::remove('server_message');
+    adminPage('سرورها', 'servers', ServerPage::render(DashboardService::allPanels(), SslServerService::listAll(), Csrf::field(), false, $notice));
+}
+
+if ($uri === '/admin/servers' && $method === 'POST') {
+    requireAdmin();
+    requireCsrf();
+    $id = (int)($_POST['panel'] ?? 0);
+    $enc = app_encryption($config);
+    try {
+        if (($_POST['action'] ?? '') === 'save') ServerMonitor::save($id, $_POST, $enc);
+        ServerMonitor::check($id, $config, $enc);
+        Session::set('server_message', 'بررسی انجام شد. نتیجه را در کارت سرور ببینید.');
+    } catch (\Throwable $e) {
+        Session::set('server_message', $e instanceof \PDOException ? 'خطای ذخیره اطلاعات' : $e->getMessage());
+    }
+    Response::redirect(!empty($_POST['status']) ? '/admin/ssl-backup?tab=status' : '/admin/servers#server-'.$id);
+}
+
 if ($uri === '/admin/ssl-backup' && $method === 'GET') {
     requireAdmin();
     $flashHtml = '';
@@ -1334,13 +1358,13 @@ if ($uri === '/admin/ssl-backup' && $method === 'GET') {
             . htmlspecialchars($flashOk, ENT_QUOTES, 'UTF-8') . '</div>';
     }
     $tab = trim($_GET['tab'] ?? 'files');
-    if (!in_array($tab, ['files', 'servers'], true)) {
+    if (!in_array($tab, ['files', 'servers', 'status'], true)) {
         $tab = 'files';
     }
     $openAdd = isset($_GET['add']) && (string) $_GET['add'] === '1';
     $panels = DashboardService::allPanels();
     $servers = SslServerService::listAll();
-    $files = SslBackupService::listFiles($config);
+    $files = ServerMonitor::latest(SslBackupService::listFiles($config));
     $body = Layout::adminSslBackupPage($flashHtml, $tab, $panels, $servers, $files, Csrf::field(), $openAdd);
     $sslHeaderAction = '<button type="button" class="btn btn-primary btn-sm admin-top-action-btn" data-open-modal="ssl-add-server-modal">افزودن سرور جدید</button>';
     adminPage('بکاپ SSL', 'ssl_backup', $body, $sslHeaderAction);
