@@ -45,7 +45,14 @@ final class ServerPage
 <label>پورت<input dir="ltr" type="number" name="port" min="1" max="65535" required value="22"></label>
 <label>رمز عبور<input dir="ltr" name="password" type="password" autocomplete="new-password"></label>
 <small>برای حفظ رمز یا کلید قبلی این فیلد را خالی بگذارید.</small>
-<button class="sv-primary" name="action" value="save">ذخیره و تست اتصال</button>
+<div id="sv-confirm" hidden>
+<strong>تایید هویت سرور</strong>
+<p>اثر انگشت را با اطلاعات معتبر ارائه‌دهنده سرور تطبیق دهید. در صورت مغایرت، پنجره را ببندید.</p>
+<code dir="ltr" id="sv-endpoint"></code>
+<code dir="ltr" id="sv-fingerprint"></code>
+</div>
+<p id="sv-feedback" role="status"></p>
+<button id="sv-save" class="sv-primary" name="action" value="save">ذخیره و تست اتصال</button>
 </form></dialog></section>
 HTML;
         }
