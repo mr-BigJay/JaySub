@@ -585,7 +585,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const fields=['source','sourcePort','network','protocol','attrs','ip','domain','user','port','inboundTag'];
     const lists=new Set(['source','protocol','ip','domain','user','inboundTag']);
     const openRule=(index=-1)=>{
-      if(!canEdit())return;
+      if(!canEdit()||single().partial)return;
       editIndex=index;
       const state=single();
       const raw=index<0?{}:draft[index].raw;
@@ -742,8 +742,9 @@ document.addEventListener('DOMContentLoaded', () => {
       if(editor?.partial){
         if(!draft)draft=editor.rules.map((r,index)=>({index,protected:r.protected}));
         status.textContent=(dirty?'تغییرات ذخیره نشده — ':'')+'فقط قوانین مشترک مجاور جابه‌جا می‌شوند. قوانین اختصاصی هر پنل محفوظ می‌مانند.';
-      }else
-      if(chosen.length>1)status.textContent+=' برای ویرایش مشترک، تمام قوانین و ترتیب آنها باید یکسان و مجوز فعال باشد.';
+       }else if(chosen.length>1){
+        status.textContent+=' برای جابه‌جایی، دو قانون مشترک مجاور و مجوز ویرایش همه پنل‌ها لازم است.';
+      }
       const max = Math.max(...loaded.map(p=>states.get(p.id).rules.length));
       for (let i=0;i<max;i++) {
         const priority=i+1, groups=new Map();
