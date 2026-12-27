@@ -137,6 +137,8 @@ final class ServerMonitor
                 $server = self::endpoint($server,$ip);
                 $probe = <<<'SH'
 set -eu
+cpu_sample() { awk '/^cpu /{print $2+$3+$4+$5+$6+$7+$8+$9,$5+$6;exit}' /proc/stat; }
+first=$(cpu_sample)
 cat /proc/sys/kernel/random/boot_id
 awk '/^btime /{print $2}' /proc/stat
 awk '{print $1}' /proc/loadavg
@@ -147,12 +149,22 @@ if a=$(ip -o addr show scope global 2>/dev/null); then
 else
   hostname -I 2>/dev/null || echo '-'
 fi
+sleep 1
+awk -v a="$first" -v b="$(cpu_sample)" 'BEGIN{split(a,x);split(b,y);t=y[1]-x[1];if(t>0)printf "CPU=%.0f\n",100*(1-(y[2]-x[2])/t)}'
+df -Pk / | awk 'NR==2 {print "DISK=" $3 "," $2}'
+awk '/^MemTotal:/{t=$2}/^MemAvailable:/{a=$2}END{if(t) print "MEM=" t-a "," t}' /proc/meminfo
 SH;
                 $r = SshRemoteZip::runRemoteShell($server,$enc,'sh -c '.escapeshellarg($probe),20,$config['paths']['storage'] ?? null);
                 if (!$r['ok']) throw new RuntimeException(mb_substr($r['error'] ?? 'خطای SSH',0,240));
                 $v = explode("\n",trim($r['stdout']));
                 if (!isset($v[4]) || !ctype_digit($v[1]) || !ctype_digit($v[4])) throw new RuntimeException('پاسخ آمار لینوکس نامعتبر است');
                 $state += ['boot'=>$v[0],'started'=>(int)$v[1],'load'=>$v[2],'ram'=>$v[3],'bytes'=>(int)$v[4],'addresses'=>$v[5] ?? ''];
+                foreach (array_slice($v,6) as $line) {
+                    if (preg_match('/^CPU=(\d+)$/', $line, $match)) $state['cpu'] = min(100,(int)$match[1]);
+                    if (preg_match('/^(MEM|DISK)=(\d+),(\d+)$/', $line, $match) && (int)$match[3]>0) {
+                        $state[strtolower($match[1])] = [(int)$match[2]*1024,(int)$match[3]*1024];
+                    }
+                }
                 $state['ok'] = true;
                 if ($daily || !$state['sample'] || $state['sample']['boot'] !== $state['boot']) {
                     $prev = $state['sample'] ?? [];
