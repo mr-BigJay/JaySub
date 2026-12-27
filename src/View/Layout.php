@@ -33,9 +33,10 @@ final class Layout
     /** @var array<string, array{href: string, label: string, icon: string}> */
     private const ADMIN_BOTTOM = [
         'menu' => ['href' => '#', 'label' => 'منو', 'icon' => ''],
-        'dashboard' => ['href' => '/admin/dashboard', 'label' => 'خانه', 'icon' => '⌂'],
         'users' => ['href' => '/admin/customers', 'label' => 'کاربران', 'icon' => '👤'],
-        'reports' => ['href' => '/admin/reports', 'label' => 'گزارش', 'icon' => '📊'],
+        'routing' => ['href' => '/admin/routing', 'label' => 'مسیریابی', 'icon' => '↯'],
+        'backup' => ['href' => '/admin/backup', 'label' => 'بک آپ', 'icon' => '💾'],
+        'ssl_backup' => ['href' => '/admin/ssl-backup', 'label' => 'گواهی SSL', 'icon' => '🔒'],
     ];
 
     /** @var array<string, array{href: string, label: string, icon: string}> */
@@ -48,7 +49,7 @@ final class Layout
     public static function admin(string $title, string $active, string $content, string $headerActionHtml = ''): string
     {
         $t = htmlspecialchars($title, ENT_QUOTES, 'UTF-8');
-        $navHtml = '';
+        $navHtml = $mobileLinks = '';
         $paths = [
             'dashboard' => '/admin/dashboard',
             'users' => '/admin/customers',
@@ -73,7 +74,9 @@ final class Layout
             if ($key === 'servers' && $issues) $label .= ' <b style="background:#be123c;color:white;border-radius:20px;padding:1px 8px">'.$issues.'</b>';
             $href = $paths[$key] ?? '#';
             $cls = $key === $active ? 'active' : '';
-            $navHtml .= '<a class="sidebar-link ' . $cls . '" href="' . $href . '"><span class="ico">' . self::adminIcon($key) . '</span>' . $label . '</a>';
+            $link = '<a class="sidebar-link ' . $cls . '" href="' . $href . '"><span class="ico">' . self::adminIcon($key) . '</span>';
+            $navHtml .= $link . $label . '</a>';
+            $mobileLinks .= $link . ($key === 'dashboard' ? 'خانه' : $label) . '</a>';
         }
         $bottom = '';
         foreach (self::ADMIN_BOTTOM as $key => $item) {
@@ -102,7 +105,7 @@ final class Layout
             <div class="admin-nav-sheet-panel" role="dialog" aria-modal="true" aria-label="منوی ادمین">
                 <div class="admin-nav-sheet-handle" aria-hidden="true"></div>
                 <div class="admin-nav-sheet-brand">JaySub <span>منو</span></div>
-                <nav class="admin-nav-sheet-links">' . $navHtml . '</nav>
+                <nav class="admin-nav-sheet-links">' . $mobileLinks . '</nav>
                 <a class="admin-nav-sheet-logout" href="/admin/logout">خروج</a>
             </div>
         </div>';
@@ -114,6 +117,8 @@ final class Layout
             ? '<script src="' . Assets::url('js/outbound-import.js') . '" defer></script>'
                 . '<script src="' . Assets::url('js/outbound-modal.js') . '" defer></script>'
             : '';
+        $serverAssets = $active === 'servers'
+            ? '<link rel="stylesheet" href="'.Assets::url('css/servers.css').'"><script defer src="'.Assets::url('js/servers.js').'"></script>' : '';
         $tehranNow = Format::tehranNow();
         $tehranTime = $tehranNow->format('H:i');
         $tehranIso = $tehranNow->format('c');
@@ -127,6 +132,11 @@ final class Layout
     <title>{$t} | JaySub</title>
     {$criticalCss}
     <link rel="stylesheet" href="{$cssHref}">
+    <style>
+    .admin-app .admin-bottom-nav{direction:rtl;flex-direction:row}
+    .admin-app .admin-bottom-nav .bottom-nav-item{flex:1 1 0;min-width:0;white-space:nowrap;font-size:clamp(10px,2.8vw,12px);padding-inline:0}
+    </style>
+    {$serverAssets}
 </head>
 <body class="theme-jaysub admin-app has-bottom-nav">
 <div class="admin-shell">

@@ -4,7 +4,7 @@ declare(strict_types=1);
 namespace App\View;
 
 use App\Services\ServerMonitor;
-use App\Core\Format;
+
 
 final class ServerPage
 {
@@ -12,8 +12,44 @@ final class ServerPage
     {
         $e = static fn($v)=>htmlspecialchars((string)$v,ENT_QUOTES|ENT_SUBSTITUTE,'UTF-8');
         $linked = array_column($servers,null,'vpn_panel_id');
-        $hint = $tls ? 'انقضای گواهی ارائه‌شده روی پورت پنل · تمدید خودکار دامنه‌های فعال از ۲۱ روز مانده به انقضا با acme.sh و تنظیمات نصب x-ui'
-            : 'آدرس از DNS پنل دریافت می‌شود. اتصال و آمار روزانه بررسی می‌شوند. اطلاعات SSH با بکاپ SSL مشترک است.';
+        if (!$tls) {
+            $data = [];
+            foreach ($panels as $p) {
+                $id = (int)$p['id'];
+                $s = $linked[$id] ?? null;
+                $m = ServerMonitor::read($id);
+                $data[] = [
+                    'id'=>$id, 'name'=>$p['name'], 'host'=>parse_url($p['base_url'],PHP_URL_HOST),
+                    'configured'=>!!$s, 'active'=>!empty($s['is_active']),
+                    'user'=>$s['ssh_username'] ?? 'root', 'port'=>(int)($s['ssh_port'] ?? 22),
+                    'stats'=>array_intersect_key($m, array_flip(['time','ok','ip','ping','started','load','ram','cpu','disk','mem','addresses','history','error']))
+                ];
+            }
+            $json = json_encode($data, JSON_HEX_TAG|JSON_HEX_AMP|JSON_INVALID_UTF8_SUBSTITUTE|JSON_THROW_ON_ERROR);
+            $html = '<section id="sv" dir="rtl"><script type="application/json" id="sv-data">'.$json.'</script>'
+                .($notice ? '<p role="status">'.$e($notice).'</p>' : '');
+            return $html.<<<HTML
+<div class="sv-overview">
+  <div class="sv-line"><h2>سرورها</h2><button class="sv-primary" id="sv-all">↻ بررسی همه</button></div>
+  <div class="sv-bar sv-box"><div id="sv-counts"></div><input id="sv-q" type="search" placeholder="جستجوی نام، دامنه یا IP" aria-label="جستجوی سرورها"></div>
+</div>
+<div class="sv-grid">
+  <div class="sv-list sv-box"><h3>فهرست سرورها</h3><div id="sv-list"></div></div>
+  <div id="sv-detail"></div>
+</div>
+<dialog id="sv-dialog" aria-label="تنظیمات SSH">
+<form action="/admin/servers" method="post" id="sv-form">
+{$csrf}<input type="hidden" name="panel">
+<div class="sv-line"><h3>تنظیمات SSH · <bdi id="sv-name"></bdi></h3><button type="button" id="sv-close" aria-label="بستن">×</button></div>
+<label>نام کاربری<input dir="ltr" name="user" required value="root"></label>
+<label>پورت<input dir="ltr" type="number" name="port" min="1" max="65535" required value="22"></label>
+<label>رمز عبور<input dir="ltr" name="password" type="password" autocomplete="new-password"></label>
+<small>برای حفظ رمز یا کلید قبلی این فیلد را خالی بگذارید.</small>
+<button class="sv-primary" name="action" value="save">ذخیره و تست اتصال</button>
+</form></dialog></section>
+HTML;
+        }
+        $hint = 'انقضای گواهی ارائه‌شده روی پورت پنل · تمدید خودکار دامنه‌های فعال از ۲۱ روز مانده به انقضا با acme.sh و تنظیمات نصب x-ui';
         $out = '<p class="muted">'.$hint.'</p>'.($notice ? '<p class="alert">'.$e($notice).'</p>' : '');
         $out .= '<div style="display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,340px),1fr));gap:16px;align-items:start">';
         foreach ($panels as $p) {
@@ -35,25 +71,6 @@ final class ServerPage
                 if (empty($s['is_active'])) $out .= '<span>تمدید غیرفعال · اتصال SSH را تنظیم کنید</span>';
                 if (!empty($m['renewed'])) $out .= '<small>'.date('Y/m/d H:i',$m['renewed']).' · '.$e($m['renew']).'</small>';
                 $out .= '<a href="/admin/servers#server-'.$id.'">تنظیمات اتصال</a>'.$form.'<input type="hidden" name="status" value="1">';
-            } else {
-                $ok = $fresh && !empty($m['ok']) && !empty($s['is_active']);
-                $label = !$s ? 'نیاز به تنظیم SSH' : (!$s['is_active']?'غیرفعال':(!$fresh?'نیاز به بررسی':($ok?'✓ متصل':'اتصال ناموفق')));
-                $out .= '<strong style="color:'.($ok?'#34d399':'#fbbf24').'">'.$label.'</strong>';
-                if (!empty($m['error'])) $out .= '<span class="alert alert-error">'.$e($m['error']).'</span>';
-                $out .= '<small>پینگ · '.$e($m['ping'] ?? '—').'</small>';
-                if (!empty($m['ok'])) {
-                    $out .= '<div>آخرین راه‌اندازی · '.date('Y/m/d H:i',$m['started']).'</div><div>بار یک دقیقه · '.$e($m['load']).' &nbsp; حافظه · '.$e($m['ram']).'%</div><div>آدرس‌های شبکه</div><div dir="ltr">'.$e($m['addresses']).'</div>';
-                }
-                $out .= '<details><summary>مصرف روزانه و رویدادها</summary><p class="muted">مجموع دریافت و ارسال رابط‌های غیرلوپ‌بک بین دو نمونه. نمونه اول و بازه ریبوت قابل محاسبه نیست.</p>';
-                foreach (array_reverse($m['history'] ?? []) as $h) {
-                    $from = !empty($h['since']) ? date('m/d H:i',$h['since']).' تا ' : '';
-                    $out .= '<p>'.$from.date('m/d H:i',$h['time']).' · '.$e($h['ip']).' · '.($h['delta']===null?'—':$e(Format::bytesAuto($h['delta']))).' '.($h['reboot']?' · ریبوت '.date('m/d H:i',$h['started']):'').'</p>';
-                }
-                $out .= '</details><details'.(!$s?' open':'').'><summary>تنظیمات SSH</summary>'.$form
-                    .'<label>کاربر<input dir="ltr" name="user" required value="'.$e($s['ssh_username'] ?? 'root').'"></label>'
-                    .'<label>پورت<input dir="ltr" type="number" min="1" max="65535" required name="port" value="'.(int)($s['ssh_port'] ?? 22).'"></label>'
-                    .'<label>رمز عبور<input dir="ltr" type="password" autocomplete="new-password" name="password" '.(!$s?'required':'placeholder="خالی برای حفظ رمز یا کلید قبلی"').'></label>'
-                    .'<button class="btn btn-primary" name="action" value="save">ذخیره و تست اتصال</button></form></details>'.$form;
             }
             $out .= '<button class="btn btn-secondary" name="action" value="check">بررسی اکنون</button></form></section>';
         }
