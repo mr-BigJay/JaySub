@@ -32,7 +32,7 @@ final class SshRemoteZip
             return ['ok' => false, 'error' => 'رمز/کلید SSH ذخیره‌شده قابل خواندن نیست.'];
         }
 
-        $sshOpts = self::sshOptionFlags($storageBase);
+        $sshOpts = self::sshOptionFlags($storageBase, $server);
         $authType = (string) ($server['auth_type'] ?? 'password');
         if ($authType === 'key') {
             return self::runSshKey($host, $port, $user, $secret, $remoteCmd, $sshOpts, $storageBase);
@@ -89,14 +89,16 @@ final class SshRemoteZip
         return 'bash -lc ' . escapeshellarg($script);
     }
 
-    private static function sshOptionFlags(?string $storageBase): string
+    private static function sshOptionFlags(?string $storageBase, array $server = []): string
     {
         $stateDir = self::sshStateDirectory($storageBase);
         $known = $stateDir . '/known_hosts';
 
-        return sprintf(
-            '-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=%s -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20',
-            escapeshellarg($known)
+        $alias = isset($server['host_alias']) ? '-o HostKeyAlias='.escapeshellarg($server['host_alias']).' ' : '';
+        $strict = !empty($server['require_known']) ? 'yes' : 'accept-new';
+        return $alias . sprintf(
+            '-o ServerAliveInterval=10 -o ServerAliveCountMax=2 -o StrictHostKeyChecking=%s -o UserKnownHostsFile=%s -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20',
+            $strict, escapeshellarg($known)
         );
     }
 
@@ -200,7 +202,7 @@ final class SshRemoteZip
         $stderrStr = is_string($stderr) ? $stderr : '';
         $archive = self::detectArchive(is_string($stdout) ? $stdout : '');
         if ($archive === null) {
-            if ($retryHost !== null && self::isHostKeyChangedError($stderrStr . $stdout)) {
+            if (!str_contains($command, "HostKeyAlias=") && $retryHost !== null && self::isHostKeyChangedError($stderrStr . $stdout)) {
                 self::removeKnownHost($retryHost, $storageBase);
 
                 return self::execCapture($command, $storageBase, null);
@@ -313,7 +315,7 @@ final class SshRemoteZip
             return ['ok' => false, 'error' => 'رمز/کلید SSH ذخیره‌شده قابل خواندن نیست.'];
         }
 
-        $sshOpts = self::sshOptionFlags($storageBase);
+        $sshOpts = self::sshOptionFlags($storageBase, $server);
         $wrapped = 'timeout ' . max(10, $timeoutSeconds) . ' ' . $remoteCmd;
         $authType = (string) ($server['auth_type'] ?? 'password');
         if ($authType === 'key') {
@@ -510,7 +512,7 @@ final class SshRemoteZip
     private static function execText(string $command, ?string $storageBase, ?string $retryHost = null): array
     {
         $result = self::execTextOnce($command, $storageBase);
-        if ($result['ok'] || $retryHost === null) {
+        if ($result['ok'] || $retryHost === null || str_contains($command, 'HostKeyAlias=')) {
             return $result;
         }
         $blob = ($result['stderr'] ?? '') . ($result['stdout'] ?? '') . ($result['error'] ?? '');
