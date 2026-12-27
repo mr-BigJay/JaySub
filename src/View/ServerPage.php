@@ -31,6 +31,7 @@ final class ServerPage
                     $out .= '<strong style="color:'.($days>21?'#34d399':'#fbbf24').'">'.($days<0?'منقضی شده':$days.' روز باقی مانده').' · '.date('Y/m/d H:i',$m['expires']).'</strong>';
                 }
                 $out .= '<span>'.$e($m['tlsError'] ?? '').'</span>';
+                if (!empty($s['is_active']) && (!$fresh || empty($m['ok']))) $out .= '<small>تمدید نیازمند اتصال موفق SSH است</small>';
                 if (empty($s['is_active'])) $out .= '<span>تمدید غیرفعال · اتصال SSH را تنظیم کنید</span>';
                 if (!empty($m['renewed'])) $out .= '<small>'.date('Y/m/d H:i',$m['renewed']).' · '.$e($m['renew']).'</small>';
                 $out .= '<a href="/admin/servers#server-'.$id.'">تنظیمات اتصال</a>'.$form.'<input type="hidden" name="status" value="1">';
@@ -45,7 +46,8 @@ final class ServerPage
                 }
                 $out .= '<details><summary>مصرف روزانه و رویدادها</summary><p class="muted">مجموع دریافت و ارسال رابط‌های غیرلوپ‌بک بین دو نمونه. نمونه اول و بازه ریبوت قابل محاسبه نیست.</p>';
                 foreach (array_reverse($m['history'] ?? []) as $h) {
-                    $out .= '<p>'.date('m/d H:i',$h['time']).' · '.$e($h['ip']).' · '.($h['delta']===null?'—':$e(Format::bytesAuto($h['delta']))).' '.($h['reboot']?' · ریبوت '.date('m/d H:i',$h['started']):'').'</p>';
+                    $from = !empty($h['since']) ? date('m/d H:i',$h['since']).' تا ' : '';
+                    $out .= '<p>'.$from.date('m/d H:i',$h['time']).' · '.$e($h['ip']).' · '.($h['delta']===null?'—':$e(Format::bytesAuto($h['delta']))).' '.($h['reboot']?' · ریبوت '.date('m/d H:i',$h['started']):'').'</p>';
                 }
                 $out .= '</details><details'.(!$s?' open':'').'><summary>تنظیمات SSH</summary>'.$form
                     .'<label>کاربر<input dir="ltr" name="user" required value="'.$e($s['ssh_username'] ?? 'root').'"></label>'
