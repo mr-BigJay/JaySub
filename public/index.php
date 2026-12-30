@@ -346,8 +346,8 @@ if ($uri === '/logout') {
     Response::redirect('/login');
 }
 
-if (preg_match('#^/u/([a-f0-9]{64})$#i', $uri, $m) && $method === 'GET') {
-    $customer = CustomerService::findByUsageViewToken($m[1]);
+if (preg_match('#^/u/([a-fA-F0-9]{64}|[a-z0-9]{16})$#', $uri, $m) && $method === 'GET') {
+    $customer = \App\Services\UsageLink::resolve($m[1]);
     if ($customer === null) {
         http_response_code(404);
         echo 'لینک نامعتبر یا غیرفعال است.';
@@ -1006,8 +1006,7 @@ if (preg_match('#^/admin/customers/(\d+)$#', $uri, $m) && $method === 'GET') {
     $quota = $sub ? (int) $sub['quota_bytes'] : 0;
     $usageViewUrl = '';
     try {
-        $usageToken = CustomerService::ensureUsageViewToken($id);
-        $usageViewUrl = app_base_url($config) . '/u/' . $usageToken;
+        $usageViewUrl = app_base_url($config) . \App\Services\UsageLink::path($id);
     } catch (\Throwable $e) {
         error_log('JaySub usage_view_token: ' . $e->getMessage());
     }
