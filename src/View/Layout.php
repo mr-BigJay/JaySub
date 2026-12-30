@@ -1206,6 +1206,7 @@ HTML;
             'setup' => 'ستاپ ربات',
             'proxy' => 'پروکسی',
             'activity' => 'فعالیت ربات',
+            'announce' => 'اطلاع‌رسانی',
             'users' => 'کاربران',
         ];
         $nav = '';
@@ -1255,6 +1256,8 @@ HTML;
                 <label class="check-row"><input type="checkbox" name="telegram_notifications_enabled" value="1"' . $chk . '> ارسال اعلان مصرف به مشتریان (Chat ID در پروفایل هر کاربر)</label>
                 <button class="btn btn-primary" type="submit">ذخیره ستاپ</button>
             </form>';
+        } elseif ($activeTab === 'announce') {
+            $content = TelegramPanel::announcements($csrfField, $state);
         } elseif ($activeTab === 'users') {
             $content = TelegramPanel::users($state, $csrfField);
         } elseif ($activeTab === 'activity') {
