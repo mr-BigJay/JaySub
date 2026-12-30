@@ -54,6 +54,11 @@ final class TelegramAlerts
             || SettingsService::get('telegram_notifications_enabled','1') !== '1') return false;
         $ok = false;
         try {
+            try {
+                $message = UsageLink::message($message, $id);
+            } catch (\Throwable) {
+                error_log('Usage link unavailable for customer '.$id);
+            }
             $ok = $bot->sendMessage($chat, $message);
             return $ok;
         } finally {
