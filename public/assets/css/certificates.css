@@ -1,0 +1,35 @@
+.admin-app .admin-content:has(.cert-page){max-width:1360px}
+.admin-app .cert-page{width:100%;max-width:none;--edge:#303b55;--dim:#a8b7d1}
+.cert-page .ssl-backup-main-card{padding:clamp(10px,2vw,24px)}
+.cert-page .backup-hub-tabs{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:7px}
+.cert-page .backup-hub-run-form{max-width:320px;margin:12px auto 16px 0}
+.cert-board{line-height:1.75;color:#eef3ff}
+.cert-board h2{margin:0 0 16px;font-size:1.15rem}
+.cert-board p,.cert-board small,.cert-board dt{color:var(--dim);font-size:.8rem}
+.cert-valid{--tone:#54e6b0}
+.cert-soon{--tone:#ffca76}
+.cert-bad{--tone:#ff8ca8}
+.cert-totals{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.cert-totals span{background:#10182c;border:1px solid var(--edge);border-radius:14px;padding:12px;text-align:center;font-size:.85rem}
+.cert-totals b{font-size:1.45rem;color:var(--tone);margin-inline-end:8px}
+.cert-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(min(100%,290px),1fr));gap:16px}
+.cert-item{display:flex;flex-direction:column;min-width:0;gap:14px;overflow-wrap:anywhere;border-radius:18px;border:1px solid var(--edge);padding:18px;background:linear-gradient(150deg,#19233c,#10172a);box-shadow:0 8px 20px #05091a26}
+.cert-item header,.cert-item footer,.cert-item dl div{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap}
+.cert-item header bdi{font-size:1.1rem;font-weight:750}
+.cert-item header span{padding:4px 10px;border-radius:24px;color:var(--tone);background:color-mix(in srgb,var(--tone) 10%,transparent);font-size:.78rem}
+.cert-address{font-size:.93rem;line-height:1.65;text-align:left;unicode-bidi:isolate}
+.cert-left{padding:10px 0;border-block:1px solid var(--edge);color:var(--dim);font-size:.79rem}
+.cert-left strong{font-size:1.28rem;color:var(--tone);margin-left:5px}
+.cert-item dl,.cert-item dd,.cert-item form{margin:0}
+.cert-item dl{display:grid;gap:8px;font-size:.84rem;font-variant-numeric:tabular-nums}
+.cert-item summary,.cert-item a{color:#c6b4ff;cursor:pointer;font-size:.83rem}
+.cert-item footer{margin-top:auto;padding-top:12px;border-top:1px solid var(--edge)}
+.cert-item button{min-height:42px}
+@media(max-width:600px){
+.cert-totals{gap:5px}
+.cert-totals span{padding:6px 2px;font-size:.7rem}
+.cert-totals b{display:block;margin:0}
+.cert-item{padding:14px}
+.cert-page .backup-hub-run-form{max-width:none}
+.cert-page .backup-hub-tab{padding-inline:3px;min-width:0}
+}

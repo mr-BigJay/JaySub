@@ -25,6 +25,7 @@ final class TelegramService
             'chat_id' => $chatId,
             'text' => $text,
             'parse_mode' => 'HTML',
+            'link_preview_options' => '{"is_disabled":true}',
         ]);
         return $result['ok'];
     }
@@ -55,6 +56,36 @@ final class TelegramService
         if ($this->botToken === null || $this->botToken === '') {
             return ['ok' => false, 'error' => 'توکن خالی است'];
         }
+        try {
+            if (SettingsService::get('telegram_proxy_enabled') === '1' && SettingsService::get('telegram_pool_mode') === '1') {
+                $result = TelegramPool::route(TelegramPool::nodes(), $method,
+                    fn($op,$args,$proxy) => $this->request($op, $args ?? $params, $proxy));
+            } else {
+                $result = $this->request($method, $params, null);
+                if (SettingsService::get('telegram_proxy_enabled') === '1' && SettingsService::get('telegram_proxy_url')) {
+                    try {
+                        if ($result['ok'] || !empty($result['telegram'])) {
+                            SettingsService::set('tg_manual_connected','1');
+                        } elseif (isset($result['http_code']) && !$result['http_code']) {
+                            $changed = \App\Core\Database::pdo()->exec(
+                                "UPDATE system_settings SET setting_value='0' WHERE setting_key='tg_manual_connected' AND setting_value='1'"
+                            );
+                            if ($changed === 1) TelegramPool::log('قطع ارتباط ربات با تلگرام',false,'پروکسی دستی');
+                        }
+                    } catch (\Throwable) {
+                        error_log('Telegram connection status unavailable');
+                    }
+                }
+            }
+        } catch (\Throwable) {
+            $result = ['ok'=>false,'error'=>'خطا در اجرای درخواست تلگرام'];
+        }
+        // Customer messages are logged with the recipient and alert type by TelegramAlerts.
+        return $result;
+    }
+
+    private function request(string $method, array $params, ?string $proxy): array
+    {
         $url = 'https://api.telegram.org/bot' . $this->botToken . '/' . $method;
         $ch = curl_init($url);
         if ($ch === false) {
@@ -70,7 +101,12 @@ final class TelegramService
             $opts[CURLOPT_POSTFIELDS] = $params;
         }
         curl_setopt_array($ch, $opts);
-        self::applyProxyToCurl($ch);
+        if ($proxy === null) {
+            self::applyProxyToCurl($ch);
+        } else {
+            curl_setopt_array($ch, [CURLOPT_PROXY=>$proxy, CURLOPT_NOPROXY=>'',
+                CURLOPT_CONNECTTIMEOUT=>4, CURLOPT_TIMEOUT=>$method === 'getMe' ? 5 : 15]);
+        }
         $response = curl_exec($ch);
         $code = (int) curl_getinfo($ch, CURLINFO_HTTP_CODE);
         $curlErr = curl_error($ch);
@@ -81,7 +117,7 @@ final class TelegramService
         $json = json_decode($response, true);
         if (!is_array($json) || !($json['ok'] ?? false)) {
             $desc = is_array($json) ? (string) ($json['description'] ?? 'API error') : 'Invalid JSON';
-            return ['ok' => false, 'error' => $desc, 'http_code' => $code];
+            return ['ok' => false, 'error' => $desc, 'telegram'=>isset($json['error_code']), 'http_code' => $code];
         }
         return ['ok' => true, 'data' => $json['result'] ?? null, 'http_code' => $code];
     }

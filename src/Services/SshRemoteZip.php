@@ -32,7 +32,7 @@ final class SshRemoteZip
             return ['ok' => false, 'error' => 'رمز/کلید SSH ذخیره‌شده قابل خواندن نیست.'];
         }
 
-        $sshOpts = self::sshOptionFlags($storageBase);
+        $sshOpts = self::sshOptionFlags($storageBase, $server);
         $authType = (string) ($server['auth_type'] ?? 'password');
         if ($authType === 'key') {
             return self::runSshKey($host, $port, $user, $secret, $remoteCmd, $sshOpts, $storageBase);
@@ -45,13 +45,30 @@ final class SshRemoteZip
     {
         $base = $storageBase ?? dirname(__DIR__, 2) . '/storage';
         $dir = rtrim($base, '/') . '/ssl-ssh';
-        if (!is_dir($dir)) {
-            mkdir($dir, 0700, true);
-        }
         $known = $dir . '/known_hosts';
-        if (!is_file($known)) {
-            file_put_contents($known, '');
-            chmod($known, 0600);
+        if (is_link($dir) || is_link($known)) {
+            throw new \RuntimeException('SSH state paths must not be symbolic links.');
+        }
+        if (!is_dir($dir) && !@mkdir($dir, 0700, true) && !is_dir($dir)) {
+            throw new \RuntimeException('Cannot create JaySub SSH state directory: ' . $dir);
+        }
+        if (!is_writable($dir)) {
+            throw new \RuntimeException(
+                'JaySub SSH directory is not writable: ' . $dir
+                . '. As root, run: bash scripts/repair-ssh-known-hosts.sh'
+            );
+        }
+        if (!file_exists($known)) {
+            if (@file_put_contents($known, '', LOCK_EX) === false) {
+                throw new \RuntimeException('Cannot create JaySub SSH known_hosts file: ' . $known);
+            }
+            @chmod($known, 0600);
+        }
+        if (!is_file($known) || !is_readable($known) || !is_writable($known)) {
+            throw new \RuntimeException(
+                'JaySub SSH known_hosts must be readable and writable: ' . $known
+                . '. As root, run: bash scripts/repair-ssh-known-hosts.sh'
+            );
         }
 
         return $dir;
@@ -72,14 +89,30 @@ final class SshRemoteZip
         return 'bash -lc ' . escapeshellarg($script);
     }
 
-    private static function sshOptionFlags(?string $storageBase): string
+    private static function sshOptionFlags(?string $storageBase, array $server = []): string
     {
         $stateDir = self::sshStateDirectory($storageBase);
         $known = $stateDir . '/known_hosts';
 
-        return sprintf(
-            '-o StrictHostKeyChecking=accept-new -o UserKnownHostsFile=%s -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20',
-            escapeshellarg($known)
+        $id = (int)($server['vpn_panel_id'] ?? 0);
+        if (isset($server['candidate_file'])) {
+            $known = $server['candidate_file'];
+        } elseif ($id > 0 && isset($server['host_alias'])) {
+            $pin = PanelHostKey::pin($stateDir,$id);
+            if (is_link($pin)) throw new \RuntimeException('مسیر کلید نامعتبر است');
+            if (is_file($pin)) {
+                $known = $pin;
+                $server['host_alias'] = 'jaysub-panel-'.$id;
+            }
+        }
+        $alias = isset($server['host_alias']) ? '-o HostKeyAlias='.escapeshellarg($server['host_alias']).' ' : '';
+        $strict = $alias !== '' || !empty($server['require_known']) ? 'yes' : 'accept-new';
+        if ($alias !== '') $alias .= '-o UpdateHostKeys=no -o NumberOfPasswordPrompts=1 ';
+        if (isset($server['candidate_file']) && $server['auth_type'] === 'password') $alias .= '-o PubkeyAuthentication=no ';
+        if ($known !== $stateDir.'/known_hosts') $alias .= '-o HostKeyAlgorithms=ssh-ed25519 ';
+        return $alias . sprintf(
+            '-o ServerAliveInterval=10 -o ServerAliveCountMax=2 -o StrictHostKeyChecking=%s -o UserKnownHostsFile=%s -o GlobalKnownHostsFile=/dev/null -o ConnectTimeout=20',
+            $strict, escapeshellarg($known)
         );
     }
 
@@ -183,7 +216,7 @@ final class SshRemoteZip
         $stderrStr = is_string($stderr) ? $stderr : '';
         $archive = self::detectArchive(is_string($stdout) ? $stdout : '');
         if ($archive === null) {
-            if ($retryHost !== null && self::isHostKeyChangedError($stderrStr . $stdout)) {
+            if (!str_contains($command, "HostKeyAlias=") && $retryHost !== null && self::isHostKeyChangedError($stderrStr . $stdout)) {
                 self::removeKnownHost($retryHost, $storageBase);
 
                 return self::execCapture($command, $storageBase, null);
@@ -244,9 +277,7 @@ final class SshRemoteZip
         }
         if (str_contains($stderr, 'REMOTE HOST IDENTIFICATION HAS CHANGED')
             || str_contains($stderr, 'Host key verification failed')) {
-            return 'کلید SSH این VPS عوض شده (معمولاً بعد از rebuild). روی سرور JaySub اجرا کنید: '
-                . 'ssh-keygen -f storage/ssl-ssh/known_hosts -R «IP-سرور-جدید» — سپس انتقال را دوباره بزنید. '
-                . '(نسخهٔ جدید JaySub این کار را خودکار هم انجام می‌دهد.)';
+            return 'کلید SSH ناشناخته یا متفاوت است. در تنظیمات SSH روی ذخیره و تست اتصال بزنید و اثر انگشت را تطبیق دهید.';
         }
         if (str_contains($stderr, 'Permission denied') && str_contains($stderr, '.ssh')) {
             return 'خطای SSH روی JaySub (known_hosts). پوشه storage/ssl-ssh باید برای www-data قابل نوشتن باشد. جزئیات: ' . mb_substr($stderr, 0, 400);
@@ -296,7 +327,7 @@ final class SshRemoteZip
             return ['ok' => false, 'error' => 'رمز/کلید SSH ذخیره‌شده قابل خواندن نیست.'];
         }
 
-        $sshOpts = self::sshOptionFlags($storageBase);
+        $sshOpts = self::sshOptionFlags($storageBase, $server);
         $wrapped = 'timeout ' . max(10, $timeoutSeconds) . ' ' . $remoteCmd;
         $authType = (string) ($server['auth_type'] ?? 'password');
         if ($authType === 'key') {
@@ -333,7 +364,7 @@ final class SshRemoteZip
             return ['ok' => false, 'error' => 'رمز/کلید SSH ذخیره‌شده قابل خواندن نیست.'];
         }
 
-        $sshOpts = self::sshOptionFlags($storageBase);
+        $sshOpts = self::sshOptionFlags($storageBase, $server);
         $authType = (string) ($server['auth_type'] ?? 'password');
         $remote = escapeshellarg($remotePath);
         $local = escapeshellarg($localPath);
@@ -493,7 +524,7 @@ final class SshRemoteZip
     private static function execText(string $command, ?string $storageBase, ?string $retryHost = null): array
     {
         $result = self::execTextOnce($command, $storageBase);
-        if ($result['ok'] || $retryHost === null) {
+        if ($result['ok'] || $retryHost === null || str_contains($command, 'HostKeyAlias=')) {
             return $result;
         }
         $blob = ($result['stderr'] ?? '') . ($result['stdout'] ?? '') . ($result['error'] ?? '');

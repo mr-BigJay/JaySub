@@ -1,0 +1,52 @@
+name: PHP and JavaScript tests
+
+on:
+  push:
+    branches:
+      - "**"
+  pull_request:
+    branches:
+      - "**"
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  test:
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up PHP
+        uses: shivammathur/setup-php@v2
+        with:
+          php-version: "8.3"
+          tools: phpunit:11.5
+          coverage: none
+
+      - name: Install Composer autoloader
+        run: composer install --no-interaction --no-progress
+
+      - name: PHP syntax checks
+        run: find src public tests -name "*.php" -print0 | xargs -0 -n1 php -l
+
+      - name: Focused PHPUnit tests
+        run: |
+          for test in \
+            tests/OutboundSaveGuardTest.php \
+            tests/OutboundJsonTreeTest.php \
+            tests/RoutingSaveGuardTest.php \
+            tests/XrayRoutingRulesTest.php \
+            tests/TrafficDailySeriesTest.php; do
+            phpunit --configuration phpunit.xml "$test"
+          done
+
+      - name: Set up Node
+        uses: actions/setup-node@v4
+        with:
+          node-version: "22"
+
+      - name: JavaScript tests
+        run: node --test tests/js/*.test.cjs
