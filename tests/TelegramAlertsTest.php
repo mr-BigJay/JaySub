@@ -7,6 +7,16 @@ use PHPUnit\Framework\TestCase;
 
 final class TelegramAlertsTest extends TestCase
 {
+    public function testUsageAliasesAreStableAndRotateWithToken(): void
+    {
+        $token = str_repeat('a',64);
+        $code = \App\Services\UsageLink::code($token);
+        self::assertMatchesRegularExpression('/^[a-z0-9]{16}$/D', $code);
+        self::assertSame($code, \App\Services\UsageLink::code($token));
+        self::assertNotSame($code, \App\Services\UsageLink::code(str_repeat('b',64)));
+        self::assertNull(\App\Services\UsageLink::resolve('invalid'));
+    }
+
     public function testExactRemainingBoundaries(): void
     {
         $gb = 1024 ** 3;
