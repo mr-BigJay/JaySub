@@ -120,7 +120,7 @@ HTML;
         $html = '<header style="display:flex;align-items:center;justify-content:space-between"><h3>آخرین فعالیت ربات</h3><a class="btn btn-secondary" href="?tab=activity">به‌روزرسانی</a></header><small class="muted">۱۰۰ رویداد اخیر · ساعت تهران</small>';
         try {
             $events = array_filter(TelegramPool::history(), static fn($e) =>
-                !in_array($e[1], ['اتصال به پروکسی','بررسی ربات','ارسال پیام','درخواست ربات'], true));
+                !in_array($e[1], ['افزودن پروکسی','حذف پروکسی','انتخاب اتصال مستقیم','اتصال به پروکسی','بررسی ربات','ارسال پیام','درخواست ربات'], true));
         } catch (\Throwable) {
             return $html . '<p class="alert alert-error">دسترسی به فایل فعالیت در storage را بررسی کنید.</p>';
         }
