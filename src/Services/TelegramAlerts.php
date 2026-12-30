@@ -17,6 +17,13 @@ final class TelegramAlerts
         return null;
     }
 
+    public static function warningText(int $level): string
+    {
+        $gb = match ($level) { 200=>'۲۰۰', 100=>'۱۰۰', 50=>'۵۰', 0=>'۰' };
+        return $level === 0 ? '🔴 حجم سرویس شما تمام شد.' :
+            "⚠️ <b>هشدار مصرف</b>\n$gb گیگابایت از حجم سرویس شما باقی مانده است.";
+    }
+
     public static function enabled(int $id): bool
     {
         return SettingsService::get('tg_user_'.$id, '1') === '1';
@@ -91,10 +98,7 @@ final class TelegramAlerts
             $panel->execute([$id]);
             if (!$panel->fetchColumn()) return;
             $title = $level === 0 ? 'اتمام حجم' : "هشدار $level گیگابایت";
-            $amount = number_format($remaining/self::GB, 2);
-            if ($remaining > 0 && $remaining < self::GB/100) $amount = 'کمتر از ۰٫۰۱';
-            $text = $level === 0 ? '🔴 حجم سرویس شما تمام شد.' :
-                "⚠️ <b>$title</b>\nحجم باقی‌مانده سرویس شما $amount گیگابایت است.";
+            $text = self::warningText($level);
             if (self::notify($bot,$customer,$title,$text)) {
                 // A jump over several levels should produce one actionable warning.
                 $next['sent'] = array_values(array_filter([200,100,50,0], fn($n)=>$n >= $level));
