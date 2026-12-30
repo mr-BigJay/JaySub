@@ -25,6 +25,7 @@ final class TelegramService
             'chat_id' => $chatId,
             'text' => $text,
             'parse_mode' => 'HTML',
+            'link_preview_options' => '{"is_disabled":true}',
         ]);
         return $result['ok'];
     }
@@ -65,9 +66,7 @@ final class TelegramService
         } catch (\Throwable) {
             $result = ['ok'=>false,'error'=>'خطا در اجرای درخواست تلگرام'];
         }
-        TelegramPool::log(match ($method) {
-            'sendMessage'=>'ارسال پیام', 'getMe'=>'بررسی ربات', default=>'درخواست ربات',
-        }, $result['ok'], isset($result['http_code']) ? 'HTTP ' . $result['http_code'] : '');
+        // Customer messages are logged with the recipient and alert type by TelegramAlerts.
         return $result;
     }
 
