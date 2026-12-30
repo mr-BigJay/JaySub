@@ -1187,6 +1187,25 @@ if ($uri === '/admin/telegram' && $method === 'POST') {
         exit;
     }
 
+    if ($action === 'telegram_invite') {
+        header('Content-Type: application/json; charset=utf-8');
+        header('Cache-Control: no-store');
+        try {
+            $id = (int)($_POST['customer'] ?? 0);
+            if (($_POST['operation'] ?? '') === 'revoke') {
+                SettingsService::set('tg_invite_'.$id, null);
+                echo json_encode(['revoked'=>true]);
+            } else {
+                echo json_encode(['url'=>\App\Services\TelegramStart::issue($id, app_telegram($config))]);
+            }
+        } catch (InvalidArgumentException $e) {
+            echo json_encode(['error'=>$e->getMessage()]);
+        } catch (Throwable) {
+            echo json_encode(['error'=>'ساخت لینک انجام نشد.']);
+        }
+        exit;
+    }
+
     if ($action === 'recipient') {
         $mode = $_POST['mode'] ?? '';
         if (in_array($mode, ['on','off','chat'], true)) {

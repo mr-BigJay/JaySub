@@ -114,7 +114,7 @@ HTML;
                 $html .= '<a class="btn btn-secondary" href="?tab=users&amp;q='.rawurlencode($query).'&amp;page='.$n.'">'.$label.'</a>';
             }
         }
-        return $html.'</nav><p class="muted">گیرنده پیام تست ادمین · <bdi>'.$admin.'</bdi></p>';
+        return $html.'<script defer src="'.Assets::url('js/telegram-start.js').'"></script></nav><p class="muted">گیرنده پیام تست ادمین · <bdi>'.$admin.'</bdi></p>';
     }
 
     public static function recipient(array $row, string $csrf): string
@@ -123,18 +123,26 @@ HTML;
         $name = self::esc((string)$row['name']);
         $user = self::esc((string)$row['username']);
         $chat = self::esc((string)$row['telegram_chat_id']);
-        $on = $row['is_active'] && trim($chat) && ($row['pref'] ?? '1') === '1';
+        $bound = \App\Services\TelegramStart::bound($chat);
+        $on = $row['is_active'] && $bound && ($row['pref'] ?? '1') === '1';
         $color = $on ? '#34d399' : '#fb7185';
         $mark = $on ? '✓' : '×';
         $label = $on ? 'فعال' : 'غیرفعال';
         $status = match (true) {
             !$row['is_active'] => 'حساب غیرفعال',
-            !trim($chat) => 'شناسه تلگرام ثبت نشده',
+            !$bound => 'در انتظار اتصال تلگرام',
             !$on => 'اعلان خاموش',
             $row['quota'] === null => 'بدون اشتراک جاری',
             (int)$row['quota'] <= 0 => 'بدون سقف مصرف',
             default => 'اعلان فعال',
         };
+        $invite = !$bound && $row['is_active'] ? <<<HTML
+      <button type="button" class="btn btn-primary" data-invite="issue">کپی لینک اختصاصی ربات</button>
+      <small>یک‌بارمصرف · معتبر تا ۲۴ ساعت · ساخت لینک جدید، قبلی را باطل می‌کند. فقط برای خود مشتری بفرستید.</small>
+      <input type="text" readonly hidden dir="ltr" aria-label="لینک اختصاصی ربات" data-invite-url>
+      <small role="status" data-invite-status></small>
+      <button type="button" class="btn btn-secondary" data-invite="revoke">لغو لینک قبلی</button>
+HTML : '<small>برای حساب متصل، تغییر شناسه فقط به‌صورت دستی انجام می‌شود.</small>';
         return <<<HTML
 <article class="tgr-item" style="position:relative">
   <div style="padding-left:5rem"><strong>$name <bdi>$user</bdi></strong>
@@ -143,6 +151,7 @@ HTML;
   <details name="tg-actions"><summary style="position:absolute;left:.4rem;top:.7rem" aria-label="منوی $name">•••</summary>
     <form method="post">
       $csrf<input type="hidden" name="action" value="recipient"><input type="hidden" name="customer" value="$id">
+      $invite
       <button class="btn btn-secondary" name="mode" value="on">فعال</button>
       <button class="btn btn-secondary" name="mode" value="off">غیرفعال</button>
       <label>شناسه عددی تلگرام<input type="text" name="chat" dir="ltr" value="$chat"></label>

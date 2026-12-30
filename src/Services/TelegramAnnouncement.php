@@ -11,7 +11,7 @@ final class TelegramAnnouncement
     public static function recipients(int $id = 0): array
     {
         $sql = "SELECT c.id,c.name,c.username,c.telegram_chat_id FROM customers c
-            WHERE c.is_active=1 AND TRIM(c.telegram_chat_id) NOT IN ('','0')
+            WHERE c.is_active=1 AND TRIM(c.telegram_chat_id) REGEXP '^-?[1-9][0-9]*$'
             AND EXISTS (SELECT 1 FROM vpn_panels p WHERE p.customer_id=c.id)
             AND NOT EXISTS (SELECT 1 FROM system_settings s
                 WHERE s.setting_key=CONCAT('tg_user_',c.id) AND s.setting_value='0')";
