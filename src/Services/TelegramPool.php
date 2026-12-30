@@ -17,7 +17,31 @@ final class TelegramPool
     public static function nodes(): array
     {
         $raw = SettingsService::get('telegram_pool');
-        return $raw ? json_decode(self::cipher()->decrypt($raw), true, 20, JSON_THROW_ON_ERROR) : [];
+        $nodes = $raw ? json_decode(self::cipher()->decrypt($raw), true, 20, JSON_THROW_ON_ERROR) : [];
+        return array_map([self::class, 'upgradeNode'], $nodes);
+    }
+
+    /** Adapt single-user VLESS entries saved by PR 41 without changing route IDs. */
+    public static function upgradeNode(array $node): array
+    {
+        $out = $node['outbound'];
+        if ($out['protocol'] !== 'vless' || !isset($out['settings']['vnext'])) {
+            return $node;
+        }
+        $servers = $out['settings']['vnext'];
+        if (count($servers) !== 1 || count($servers[0]['users'] ?? []) !== 1) {
+            throw new RuntimeException('Expected one VLESS endpoint and user');
+        }
+        $server = $servers[0];
+        $user = $server['users'][0];
+        $node['outbound']['settings'] = [
+            'address' => $server['address'],
+            'port' => $server['port'],
+            'id' => $user['id'],
+            'encryption' => $user['encryption'] ?? 'none',
+            'flow' => $user['flow'] ?? '',
+        ];
+        return $node;
     }
 
     public static function save(array $nodes): void
@@ -68,10 +92,11 @@ final class TelegramPool
                 ['serverName','fingerprint','publicKey','shortId','spiderX'];
             $out[$sec.'Settings'] = (object) array_intersect_key($stream[$sec.'Settings'], array_flip($keys));
         }
+        // Keep the original fingerprint format for duplicate detection across upgrades.
         $id = substr(hash('sha256', json_encode([$type,$settings,$out], JSON_THROW_ON_ERROR)), 0, 20);
         $name = trim((string)($node['tag'] ?? '')) ?: $address;
         if (strlen($name) > 180) throw new RuntimeException();
-        return ['id'=>$id,'name'=>$name,'outbound'=>['protocol'=>$type,'settings'=>$settings,'streamSettings'=>$out]];
+        return self::upgradeNode(['id'=>$id,'name'=>$name,'outbound'=>['protocol'=>$type,'settings'=>$settings,'streamSettings'=>$out]]);
     }
 
     public static function binary(): ?string
