@@ -25,7 +25,7 @@
     try {
       while (true) {
         data.set('index',String(ok + failed));
-        const response = await fetch(form.action,{method:'POST',body:data});
+        const response = await fetch(form.getAttribute('action'),{method:'POST',body:data});
         const result = await response.json();
         if (result.error) {
           output.textContent = summary() + ' · ' + result.error;
