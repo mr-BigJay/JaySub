@@ -309,14 +309,11 @@ HTML;
         float $pct,
         ?string $endsAt,
         string $statusKey,
+        array $week = [],
     ): string {
         $remaining = max(0.0, $quotaBytes - $usedBytes);
-        $pctDisplay = (int) round($pct);
-        $pctBar = min(100.0, $pct);
         $expiryText = $endsAt ? self::formatUsageExpiry((string) $endsAt) : '—';
         $brandEsc = htmlspecialchars($brandName, ENT_QUOTES, 'UTF-8');
-        $usedLabel = Format::gbPrefix($usedBytes);
-        $quotaSuffix = number_format($quotaBytes / (1024 ** 3), 2, '.', '') . ' GB';
         $statusHtml = self::publicUsageStatusPill($statusKey);
 
         return '<div class="usage-view-page">
@@ -328,19 +325,7 @@ HTML;
                 <p class="uv-section-label">مصرف سرویس</p>
             </header>
 
-            <section class="uv-card uv-usage-card">
-                <div class="uv-usage-main">
-                    <div class="uv-donut" style="--pct:' . $pctBar . '">
-                        <span>' . $pctDisplay . '٪<br><small>از حجم کل</small></span>
-                    </div>
-                    <div class="uv-usage-text">
-                        <div class="uv-usage-label">مصرف:</div>
-                        <div class="uv-usage-values"><span class="uv-cyan">' . htmlspecialchars($usedLabel, ENT_QUOTES, 'UTF-8') . '</span> / ' . htmlspecialchars($quotaSuffix, ENT_QUOTES, 'UTF-8') . '</div>
-                        <p class="uv-usage-sub">مصرف کل سرویس</p>
-                    </div>
-                </div>
-                <div class="progress uv-progress"><span style="width:' . $pctBar . '%"></span></div>
-            </section>
+            ' . UsageCards::balance($remaining, $quotaBytes, $week, $statusKey) . '
 
             <section class="uv-card uv-status-card">
                 <header class="uv-card-head">
@@ -356,6 +341,7 @@ HTML;
                 ' . self::publicUsageRow('وضعیت', $statusHtml, 'shield', false, true) . '
             </section>
 
+            ' . UsageCards::chart($week['days'] ?? []) . '
             <footer class="uv-footer">
                 <span class="uv-rocket" aria-hidden="true">
                     <svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.5"><path d="M4.5 16.5c4-4 6-9 6-9s5 5 9 6c0 0-5 1-9 6-4 5-6 9-6 9s-4-5-6-9z"/><path d="M9 15l-1 4 4-1"/></svg>

@@ -369,6 +369,12 @@ if (preg_match('#^/u/([a-f0-9]{64})$#i', $uri, $m) && $method === 'GET') {
     $brand = trim((string) ($customer['username'] ?? '')) !== ''
         ? (string) $customer['username']
         : (string) $customer['name'];
+    try {
+        $week = \App\Services\UsageWeek::fetch($cid, (int) $sub['id']);
+    } catch (\Throwable $e) {
+        error_log('Usage history unavailable: ' . get_class($e));
+        $week = [];
+    }
     $body = Layout::publicUsageViewContent(
         $brand,
         (float) $total,
@@ -376,6 +382,7 @@ if (preg_match('#^/u/([a-f0-9]{64})$#i', $uri, $m) && $method === 'GET') {
         $pct,
         $endsAt !== null && $endsAt !== '' ? (string) $endsAt : null,
         $statusKey,
+        $week,
     );
     Response::html(Layout::publicUsagePage('مصرف سرویس', $body));
     return;
