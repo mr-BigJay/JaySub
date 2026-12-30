@@ -62,6 +62,20 @@ final class TelegramService
                     fn($op,$args,$proxy) => $this->request($op, $args ?? $params, $proxy));
             } else {
                 $result = $this->request($method, $params, null);
+                if (SettingsService::get('telegram_proxy_enabled') === '1' && SettingsService::get('telegram_proxy_url')) {
+                    try {
+                        if ($result['ok'] || !empty($result['telegram'])) {
+                            SettingsService::set('tg_manual_connected','1');
+                        } elseif (isset($result['http_code']) && !$result['http_code']) {
+                            $changed = \App\Core\Database::pdo()->exec(
+                                "UPDATE system_settings SET setting_value='0' WHERE setting_key='tg_manual_connected' AND setting_value='1'"
+                            );
+                            if ($changed === 1) TelegramPool::log('قطع ارتباط ربات با تلگرام',false,'پروکسی دستی');
+                        }
+                    } catch (\Throwable) {
+                        error_log('Telegram connection status unavailable');
+                    }
+                }
             }
         } catch (\Throwable) {
             $result = ['ok'=>false,'error'=>'خطا در اجرای درخواست تلگرام'];
