@@ -1136,7 +1136,7 @@ if (preg_match('#^/admin/panels/(\d+)/assign$#', $uri, $m) && $method === 'POST'
 if ($uri === '/admin/telegram' && $method === 'GET') {
     requireAdmin();
     $tab = trim($_GET['tab'] ?? 'overview');
-    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity'], true)) {
+    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity', 'users'], true)) {
         $tab = 'overview';
     }
     $token = trim((string) SettingsService::get('telegram_bot_token', ''));
@@ -1170,11 +1170,24 @@ if ($uri === '/admin/telegram' && $method === 'POST') {
     requireAdmin();
     requireCsrf();
     $tab = trim($_GET['tab'] ?? $_POST['tab'] ?? 'overview');
-    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity'], true)) {
+    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity', 'users'], true)) {
         $tab = 'overview';
     }
     $action = $_POST['action'] ?? 'save_setup';
     $redirect = '/admin/telegram?tab=' . rawurlencode($tab);
+
+    if ($action === 'recipient') {
+        $mode = $_POST['mode'] ?? '';
+        if (in_array($mode, ['on','off','chat'], true)) {
+            try {
+                \App\Services\TelegramAlerts::update((int)($_POST['customer'] ?? 0), $mode, trim((string)($_POST['chat'] ?? '')));
+                Session::set('flash_admin_ok', $mode === 'chat' ? 'شناسه ذخیره شد. در صورت تغییر، ارسال را دوباره فعال کنید.' : 'تنظیم اعلان کاربر ذخیره شد.');
+            } catch (\InvalidArgumentException $e) {
+                Session::set('flash_admin', $e->getMessage());
+            }
+        }
+        Response::redirect('/admin/telegram?'.http_build_query(['tab'=>'users','page'=>(int)($_GET['page'] ?? 1),'q'=>(string)($_GET['q'] ?? '')]));
+    }
 
     if (in_array($action, ['pool_add','pool_delete','pool_enable','pool_disable','pool_test'], true)) {
         try {
