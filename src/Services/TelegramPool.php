@@ -49,6 +49,10 @@ final class TelegramPool
         $data = self::cipher()->encrypt(json_encode($nodes, JSON_THROW_ON_ERROR));
         if (count($nodes) > 10 || strlen($data) > 60000) throw new RuntimeException();
         SettingsService::set('telegram_pool', $data);
+        SettingsService::set('telegram_pool_cursor', '0');
+        if (!in_array(SettingsService::get('telegram_last_route'), array_column($nodes,'id'), true)) {
+            SettingsService::set('telegram_last_route', null);
+        }
     }
 
     public static function normalize(array $node): array
@@ -143,28 +147,36 @@ final class TelegramPool
     {
         $last = SettingsService::get('telegram_last_route');
         $cursor = (int) SettingsService::get('telegram_pool_cursor', '0');
-        if (!$last && $cursor > 0) $nodes = array_merge(array_slice($nodes,$cursor),array_slice($nodes,0,$cursor));
+        if ($cursor >= count($nodes)) $cursor = 0;
         usort($nodes, fn($a,$b)=>($b['id']===$last) <=> ($a['id']===$last));
+        $nodes = array_slice($nodes, $cursor);
         $deadline = microtime(true) + 18;
         foreach ($nodes as $index => $node) {
             if (microtime(true) >= $deadline) {
-                SettingsService::set('telegram_pool_cursor', (string)(($index + ($last ? 0 : $cursor)) % count($nodes)));
-                break;
+                SettingsService::set('telegram_pool_cursor', (string)($cursor + $index));
+                return ['ok'=>false,'error'=>'بررسی همه مسیرها کامل نشد.'];
             }
             $result = self::tunnel($node, static function ($proxy) use ($request,$method,$node) {
                 $probe = $request('getMe', [], $proxy);
                 if (!$probe['ok'] && !($probe['telegram'] ?? false)) return null;
-                if ($probe['ok']) {
-                    SettingsService::set('telegram_last_route', $node['id']);
-                    self::log('اتصال به پروکسی', true, $node['name']);
-                }
+                // An API error (e.g. rejected token) still proves connectivity.
+                SettingsService::set('telegram_last_route', $node['id']);
+                SettingsService::set('telegram_pool_cursor','0');
                 // Do not replay a possibly delivered POST after an ambiguous timeout.
                 return !$probe['ok'] || $method === 'getMe' ? $probe : $request($method, null, $proxy);
             });
             if ($result !== null) return $result;
-            self::log('اتصال به پروکسی', false, $node['name']);
+
         }
-        SettingsService::set('telegram_last_route', null);
+        SettingsService::set('telegram_pool_cursor','0');
+        if ($last && $nodes) {
+            // Only the first failed sweep after a working route can clear it.
+            $clear = \App\Core\Database::pdo()->prepare(
+                "UPDATE system_settings SET setting_value=NULL WHERE setting_key='telegram_last_route' AND setting_value=?"
+            );
+            $clear->execute([$last]);
+            if ($clear->rowCount() === 1) self::log('قطع ارتباط ربات با تلگرام', false, 'هیچ پروکسی پاسخ نداد');
+        }
         return ['ok'=>false,'error'=>self::binary() ? 'هیچ مسیر پاسخ‌گو پیدا نشد.' : 'اجرای Xray در دسترس نیست.'];
     }
 
