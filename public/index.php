@@ -28,6 +28,7 @@ use App\Services\CustomerService;
 use App\Services\PanelService;
 use App\Services\SettingsService;
 use App\Services\TelegramService;
+use App\Services\TelegramPool;
 use App\Services\TrafficSyncService;
 use App\Services\BackupService;
 use App\Services\SslBackupService;
@@ -1135,12 +1136,12 @@ if (preg_match('#^/admin/panels/(\d+)/assign$#', $uri, $m) && $method === 'POST'
 if ($uri === '/admin/telegram' && $method === 'GET') {
     requireAdmin();
     $tab = trim($_GET['tab'] ?? 'overview');
-    if (!in_array($tab, ['overview', 'setup', 'proxy'], true)) {
+    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity'], true)) {
         $tab = 'overview';
     }
     $token = trim((string) SettingsService::get('telegram_bot_token', ''));
     $tg = new TelegramService($token !== '' ? $token : null);
-    $botInfo = $token !== '' ? $tg->getBotInfo() : ['ok' => false, 'error' => 'توکن تنظیم نشده'];
+    $botInfo = $tab === 'overview' && $token !== '' ? $tg->getBotInfo() : ['ok' => false, 'error' => 'توکن تنظیم نشده'];
     $flashHtml = '';
     $flash = Session::get('flash_admin');
     Session::remove('flash_admin');
@@ -1157,6 +1158,7 @@ if ($uri === '/admin/telegram' && $method === 'GET') {
         'enabled' => SettingsService::get('telegram_notifications_enabled', '1') === '1',
         'admin_chat_id' => trim((string) SettingsService::get('telegram_admin_chat_id', '')),
         'proxy_enabled' => SettingsService::get('telegram_proxy_enabled', '0') === '1',
+        'pool_mode' => SettingsService::get('telegram_pool_mode') === '1',
         'proxy_url' => trim((string) SettingsService::get('telegram_proxy_url', '')),
         'v2ray_config' => (string) SettingsService::get('telegram_v2ray_config', ''),
         'bot_info' => $botInfo,
@@ -1168,11 +1170,47 @@ if ($uri === '/admin/telegram' && $method === 'POST') {
     requireAdmin();
     requireCsrf();
     $tab = trim($_GET['tab'] ?? $_POST['tab'] ?? 'overview');
-    if (!in_array($tab, ['overview', 'setup', 'proxy'], true)) {
+    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity'], true)) {
         $tab = 'overview';
     }
     $action = $_POST['action'] ?? 'save_setup';
     $redirect = '/admin/telegram?tab=' . rawurlencode($tab);
+
+    if (in_array($action, ['pool_add','pool_delete','pool_enable','pool_disable','pool_test'], true)) {
+        try {
+            $nodes = TelegramPool::nodes();
+            if ($action === 'pool_add') {
+                $raw = (string) ($_POST['node'] ?? '');
+                if (strlen($raw) > 20000) throw new RuntimeException();
+                $node = TelegramPool::normalize(json_decode($raw, true, 16, JSON_THROW_ON_ERROR));
+                if (in_array($node['id'], array_column($nodes,'id'), true)) {
+                    Session::set('flash_admin','این کانفیگ قبلاً اضافه شده است.');
+                    Response::redirect($redirect);
+                }
+                $nodes[] = $node;
+                TelegramPool::save($nodes);
+                TelegramPool::log('افزودن پروکسی', true, $node['name']);
+            } elseif ($action === 'pool_delete') {
+                $nodes = array_values(array_filter($nodes, fn($n)=>$n['id'] !== ($_POST['id'] ?? '')));
+                TelegramPool::save($nodes);
+                TelegramPool::log('حذف پروکسی', true);
+            }
+            if ($action === 'pool_disable') {
+                SettingsService::set('telegram_proxy_enabled','0');
+                TelegramPool::log('انتخاب اتصال مستقیم', true);
+            } elseif ($action !== 'pool_delete') {
+                if (!$nodes) throw new RuntimeException();
+                SettingsService::set('telegram_pool_mode','1');
+                SettingsService::set('telegram_proxy_enabled','1');
+                $info = app_telegram($config)->getBotInfo();
+                Session::set($info['ok'] ? 'flash_admin_ok' : 'flash_admin',
+                    $info['ok'] ? 'ارتباط با ربات برقرار شد.' : 'فهرست ذخیره شد. ' . $info['error']);
+            }
+        } catch (Throwable) {
+            Session::set('flash_admin','کانفیگ را بررسی کنید. حداکثر ۱۰ مسیر قابل ثبت است.');
+        }
+        Response::redirect($redirect);
+    }
 
     if ($action === 'test') {
         $chat = trim((string) SettingsService::get('telegram_admin_chat_id', ''));
@@ -1207,6 +1245,7 @@ if ($uri === '/admin/telegram' && $method === 'POST') {
     }
 
     if ($action === 'save_proxy') {
+        SettingsService::set('telegram_pool_mode','0');
         SettingsService::set('telegram_proxy_enabled', isset($_POST['telegram_proxy_enabled']) ? '1' : '0');
         SettingsService::set('telegram_proxy_url', trim($_POST['telegram_proxy_url'] ?? ''));
         $v2 = trim($_POST['telegram_v2ray_config'] ?? '');
