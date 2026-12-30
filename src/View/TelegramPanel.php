@@ -14,12 +14,12 @@ final class TelegramPanel
         return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
-    public static function users(array $state): string
+    public static function users(array $state, string $csrf): string
     {
         $query = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
         $page = max(1, (int)($_GET['page'] ?? 1));
         $db = \App\Core\Database::pdo();
-        $where = " FROM customers c WHERE TRIM(c.telegram_chat_id) NOT IN ('','0')";
+        $where = " FROM customers c WHERE EXISTS (SELECT 1 FROM vpn_panels vp WHERE vp.customer_id=c.id)";
         $args = [];
         if ($query !== '') {
             $where .= ' AND (LOCATE(?,c.name)>0 OR LOCATE(?,c.username)>0 OR LOCATE(?,c.telegram_chat_id)>0)';
@@ -32,7 +32,7 @@ final class TelegramPanel
         $page = min($page,$pages);
         $offset = ($page-1)*25;
         $stmt = $db->prepare("SELECT c.id,c.name,c.username,c.telegram_chat_id,c.is_active,
-            c.warning1_percent,c.warning2_percent,
+            (SELECT setting_value FROM system_settings WHERE setting_key=CONCAT('tg_user_',c.id)) AS pref,
             (SELECT s.quota_bytes FROM subscriptions s WHERE s.customer_id=c.id
              AND s.status IN ('active','exhausted') ORDER BY s.id DESC LIMIT 1) AS quota"
             .$where." ORDER BY c.is_active DESC,c.id DESC LIMIT 25 OFFSET $offset");
@@ -47,9 +47,14 @@ final class TelegramPanel
 .tgr-line{display:flex;align-items:center;justify-content:space-between;gap:.6rem;flex-wrap:wrap}
 .tgr-item small{display:block;color:#aabbd4;margin-top:.55rem}
 .tgr-item bdi{color:#65dcfa}
+.tgr-item summary{list-style:none;cursor:pointer;padding:.6rem;font-weight:bold;letter-spacing:2px}
+.tgr-item summary::-webkit-details-marker{display:none}
+.tgr-item details[open] summary{color:#65dcfa}
+.tgr-item form{display:grid;gap:.45rem;background:#1a253e;border-radius:12px;padding:.7rem;margin-top:.5rem}
+.tgr-item input[type=text]{min-width:0;width:100%;padding:.6rem;background:#10182b;border:1px solid #465374;color:white;border-radius:8px}
 </style>
-<div class="tgr-line"><h3>گیرندگان پیام ربات ($total)</h3><a href="/admin/telegram?tab=setup">تنظیمات ارسال</a></div>
-<p class="muted">مشتریانی که شناسه تلگرام دارند. تحویل پیام به دسترسی ربات به گفت‌وگو بستگی دارد.</p>
+<div class="tgr-line"><h3>کاربران دارای پنل ($total)</h3><a href="/admin/telegram?tab=setup">تنظیمات ارسال</a></div>
+<p class="muted">هشدار موجودی در ۲۰۰، ۱۰۰، ۵۰ گیگابایت و اتمام حجم · وضعیت هر ردیف مربوط به اعلان‌های همان کاربر است.</p>
 <form action="/admin/telegram" method="get" class="tgr-line">
 <input type="hidden" name="tab" value="users">
 <input name="q" type="search" value="$q" style="min-width:0;flex:1;background:#10182b;color:inherit;border:1px solid #354466;border-radius:10px;padding:.7rem" placeholder="نام، نام کاربری یا Chat ID" aria-label="جستجوی گیرندگان">
@@ -58,9 +63,9 @@ HTML;
         if ($query !== '') $html .= '<a href="?tab=users">نمایش همه</a>';
         if (!$state['enabled']) $html .= '<p class="alert alert-error">ارسال اعلان مشتریان خاموش است.</p>';
         if ($state['token'] === '') $html .= '<p class="alert alert-error">توکن ربات ثبت نشده است.</p>';
-        if (!$total) $html .= $query === '' ? '<p>هنوز برای هیچ مشتری Chat ID ثبت نشده است.</p>' : '<p>موردی پیدا نشد.</p>';
+        if (!$total) $html .= $query === '' ? '<p>هنوز پنلی به کاربر متصل نشده است.</p>' : '<p>موردی پیدا نشد.</p>';
         while ($row = $stmt->fetch()) {
-            $html .= self::recipient($row);
+            $html .= self::recipient($row, $csrf);
         }
         $html .= '<nav class="tgr-line">';
         foreach ([-1=>'قبلی',1=>'بعدی'] as $step=>$label) {
@@ -72,25 +77,40 @@ HTML;
         return $html.'</nav><p class="muted">گیرنده پیام تست ادمین · <bdi>'.$admin.'</bdi></p>';
     }
 
-    public static function recipient(array $row): string
+    public static function recipient(array $row, string $csrf): string
     {
         $id = (int)$row['id'];
         $name = self::esc((string)$row['name']);
         $user = self::esc((string)$row['username']);
         $chat = self::esc((string)$row['telegram_chat_id']);
-        $first = (int)$row['warning1_percent'];
-        $second = (int)$row['warning2_percent'];
+        $on = $row['is_active'] && trim($chat) && ($row['pref'] ?? '1') === '1';
+        $color = $on ? '#34d399' : '#fb7185';
+        $mark = $on ? '✓' : '×';
+        $label = $on ? 'فعال' : 'غیرفعال';
         $status = match (true) {
-            !$row['is_active'] => 'حساب غیرفعال · خارج از بررسی دوره‌ای',
+            !$row['is_active'] => 'حساب غیرفعال',
+            !trim($chat) => 'شناسه تلگرام ثبت نشده',
+            !$on => 'اعلان خاموش',
             $row['quota'] === null => 'بدون اشتراک جاری',
             (int)$row['quota'] <= 0 => 'بدون سقف مصرف',
-            default => "هشدار مصرف در $first٪ و $second٪ · پیام شارژ مجدد",
+            default => 'اعلان فعال',
         };
         return <<<HTML
-<article class="tgr-item">
-  <div class="tgr-line"><strong>$name <bdi>$user</bdi></strong><a href="/admin/customers/$id">مدیریت کاربر</a></div>
-  <small>شناسه تلگرام · <bdi dir="ltr">$chat</bdi></small>
-  <small>$status</small>
+<article class="tgr-item" style="position:relative">
+  <div style="padding-left:5rem"><strong>$name <bdi>$user</bdi></strong>
+  <small>$status · <bdi dir="ltr">$chat</bdi></small></div>
+  <span title="$label" role="img" aria-label="$label" style="position:absolute;left:3.5rem;top:1.4rem;background:$color;border-radius:50%;display:grid;place-items:center;width:23px;height:23px;color:#091327;font-weight:900">$mark</span>
+  <details name="tg-actions"><summary style="position:absolute;left:.4rem;top:.7rem" aria-label="منوی $name">•••</summary>
+    <form method="post">
+      $csrf<input type="hidden" name="action" value="recipient"><input type="hidden" name="customer" value="$id">
+      <button class="btn btn-secondary" name="mode" value="on">فعال</button>
+      <button class="btn btn-secondary" name="mode" value="off">غیرفعال</button>
+      <label>شناسه عددی تلگرام<input type="text" name="chat" dir="ltr" value="$chat"></label>
+      <button class="btn btn-primary" name="mode" value="chat">ذخیره شناسه</button>
+      <small>بعد از تغییر شناسه، ارسال را دوباره فعال کنید.</small>
+      <a href="/admin/customers/$id">مدیریت کاربر</a>
+    </form>
+  </details>
 </article>
 HTML;
     }
