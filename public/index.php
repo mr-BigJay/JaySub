@@ -346,8 +346,8 @@ if ($uri === '/logout') {
     Response::redirect('/login');
 }
 
-if (preg_match('#^/u/([a-f0-9]{64})$#i', $uri, $m) && $method === 'GET') {
-    $customer = CustomerService::findByUsageViewToken($m[1]);
+if (preg_match('#^/u/([a-fA-F0-9]{64}|[a-z0-9]{16})$#', $uri, $m) && $method === 'GET') {
+    $customer = \App\Services\UsageLink::resolve($m[1]);
     if ($customer === null) {
         http_response_code(404);
         echo 'لینک نامعتبر یا غیرفعال است.';
@@ -1006,8 +1006,7 @@ if (preg_match('#^/admin/customers/(\d+)$#', $uri, $m) && $method === 'GET') {
     $quota = $sub ? (int) $sub['quota_bytes'] : 0;
     $usageViewUrl = '';
     try {
-        $usageToken = CustomerService::ensureUsageViewToken($id);
-        $usageViewUrl = app_base_url($config) . '/u/' . $usageToken;
+        $usageViewUrl = app_base_url($config) . \App\Services\UsageLink::path($id);
     } catch (\Throwable $e) {
         error_log('JaySub usage_view_token: ' . $e->getMessage());
     }
@@ -1136,7 +1135,7 @@ if (preg_match('#^/admin/panels/(\d+)/assign$#', $uri, $m) && $method === 'POST'
 if ($uri === '/admin/telegram' && $method === 'GET') {
     requireAdmin();
     $tab = trim($_GET['tab'] ?? 'overview');
-    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity'], true)) {
+    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity', 'users'], true)) {
         $tab = 'overview';
     }
     $token = trim((string) SettingsService::get('telegram_bot_token', ''));
@@ -1170,11 +1169,24 @@ if ($uri === '/admin/telegram' && $method === 'POST') {
     requireAdmin();
     requireCsrf();
     $tab = trim($_GET['tab'] ?? $_POST['tab'] ?? 'overview');
-    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity'], true)) {
+    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity', 'users'], true)) {
         $tab = 'overview';
     }
     $action = $_POST['action'] ?? 'save_setup';
     $redirect = '/admin/telegram?tab=' . rawurlencode($tab);
+
+    if ($action === 'recipient') {
+        $mode = $_POST['mode'] ?? '';
+        if (in_array($mode, ['on','off','chat'], true)) {
+            try {
+                \App\Services\TelegramAlerts::update((int)($_POST['customer'] ?? 0), $mode, trim((string)($_POST['chat'] ?? '')));
+                Session::set('flash_admin_ok', $mode === 'chat' ? 'شناسه ذخیره شد. در صورت تغییر، ارسال را دوباره فعال کنید.' : 'تنظیم اعلان کاربر ذخیره شد.');
+            } catch (\InvalidArgumentException $e) {
+                Session::set('flash_admin', $e->getMessage());
+            }
+        }
+        Response::redirect('/admin/telegram?'.http_build_query(['tab'=>'users','page'=>(int)($_GET['page'] ?? 1),'q'=>(string)($_GET['q'] ?? '')]));
+    }
 
     if (in_array($action, ['pool_add','pool_delete','pool_enable','pool_disable','pool_test'], true)) {
         try {
@@ -1189,15 +1201,16 @@ if ($uri === '/admin/telegram' && $method === 'POST') {
                 }
                 $nodes[] = $node;
                 TelegramPool::save($nodes);
-                TelegramPool::log('افزودن پروکسی', true, $node['name']);
+
             } elseif ($action === 'pool_delete') {
                 $nodes = array_values(array_filter($nodes, fn($n)=>$n['id'] !== ($_POST['id'] ?? '')));
                 TelegramPool::save($nodes);
-                TelegramPool::log('حذف پروکسی', true);
+
             }
             if ($action === 'pool_disable') {
                 SettingsService::set('telegram_proxy_enabled','0');
-                TelegramPool::log('انتخاب اتصال مستقیم', true);
+                SettingsService::set('telegram_last_route',null);
+
             } elseif ($action !== 'pool_delete') {
                 if (!$nodes) throw new RuntimeException();
                 SettingsService::set('telegram_pool_mode','1');
@@ -1246,6 +1259,8 @@ if ($uri === '/admin/telegram' && $method === 'POST') {
 
     if ($action === 'save_proxy') {
         SettingsService::set('telegram_pool_mode','0');
+        SettingsService::set('telegram_last_route',null);
+        SettingsService::set('tg_manual_connected','0');
         SettingsService::set('telegram_proxy_enabled', isset($_POST['telegram_proxy_enabled']) ? '1' : '0');
         SettingsService::set('telegram_proxy_url', trim($_POST['telegram_proxy_url'] ?? ''));
         $v2 = trim($_POST['telegram_v2ray_config'] ?? '');

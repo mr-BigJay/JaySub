@@ -299,7 +299,7 @@ final class CustomerService
 
                 $cust = self::findById($customerId);
                 if ($cust && !empty($cust['telegram_chat_id'])) {
-                    $telegram->sendMessage((string) $cust['telegram_chat_id'], TelegramService::rechargeMessage(self::bytesToGb($newQuota)));
+                    TelegramAlerts::notify($telegram, $cust, 'شارژ مجدد', TelegramService::rechargeMessage(self::bytesToGb($newQuota)));
                 }
 
                 $pdo->prepare(
