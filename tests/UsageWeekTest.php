@@ -25,4 +25,20 @@ final class UsageWeekTest extends TestCase
         self::assertSame(4, substr_count(UsageCards::chart($week['days']), '<circle'));
         self::assertNull(UsageWeek::calculate([], $now)['average']);
     }
+
+    public function testBalanceAndPointSelection(): void
+    {
+        $gb = 1024 ** 3;
+        $card = UsageCards::balance(927.94 * $gb, 33500 * $gb, [], 'active');
+        self::assertStringContainsString('927.94', $card);
+        self::assertStringContainsString('33,500.00', $card);
+        $chart = UsageCards::chart([
+            ['label'=>'12/24', 'bytes'=>0],
+            ['label'=>'12/25', 'bytes'=>null],
+            ['label'=>'12/26', 'bytes'=>12 * $gb],
+        ]);
+        self::assertSame(2, substr_count($chart, 'type="radio"'));
+        self::assertStringContainsString('aria-label="12/26 · 12.00 GB" checked', $chart);
+        self::assertStringNotContainsString('<details', $chart);
+    }
 }
