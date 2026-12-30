@@ -1201,15 +1201,16 @@ if ($uri === '/admin/telegram' && $method === 'POST') {
                 }
                 $nodes[] = $node;
                 TelegramPool::save($nodes);
-                TelegramPool::log('افزودن پروکسی', true, $node['name']);
+
             } elseif ($action === 'pool_delete') {
                 $nodes = array_values(array_filter($nodes, fn($n)=>$n['id'] !== ($_POST['id'] ?? '')));
                 TelegramPool::save($nodes);
-                TelegramPool::log('حذف پروکسی', true);
+
             }
             if ($action === 'pool_disable') {
                 SettingsService::set('telegram_proxy_enabled','0');
-                TelegramPool::log('انتخاب اتصال مستقیم', true);
+                SettingsService::set('telegram_last_route',null);
+
             } elseif ($action !== 'pool_delete') {
                 if (!$nodes) throw new RuntimeException();
                 SettingsService::set('telegram_pool_mode','1');
@@ -1258,6 +1259,8 @@ if ($uri === '/admin/telegram' && $method === 'POST') {
 
     if ($action === 'save_proxy') {
         SettingsService::set('telegram_pool_mode','0');
+        SettingsService::set('telegram_last_route',null);
+        SettingsService::set('tg_manual_connected','0');
         SettingsService::set('telegram_proxy_enabled', isset($_POST['telegram_proxy_enabled']) ? '1' : '0');
         SettingsService::set('telegram_proxy_url', trim($_POST['telegram_proxy_url'] ?? ''));
         $v2 = trim($_POST['telegram_v2ray_config'] ?? '');
