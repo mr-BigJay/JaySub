@@ -221,20 +221,18 @@ final class TrafficSyncService
         $w2 = (int) $customer['warning2_percent'];
 
         $this->maybeSendAlert($customerId, $subId, 'warning_1', $percent >= $w1 && $percent < $w2, function () use ($customer, $quota, $total, $w1) {
-            $chat = $customer['telegram_chat_id'] ?? '';
-            if ($chat) {
-                $this->telegram->sendMessage((string) $chat, TelegramService::warningMessage('هشدار مصرف', (float) $quota, (float) $total, $w1));
-            }
             AuditLogService::log('system', null, 'warning_sent', 'customer', (int) $customer['id'], ['level' => 'warning_1']);
         });
 
         $this->maybeSendAlert($customerId, $subId, 'warning_2', $percent >= $w2 && $percent < 100, function () use ($customer, $quota, $total, $w2) {
-            $chat = $customer['telegram_chat_id'] ?? '';
-            if ($chat) {
-                $this->telegram->sendMessage((string) $chat, TelegramService::warningMessage('هشدار مصرف', (float) $quota, (float) $total, $w2));
-            }
             AuditLogService::log('system', null, 'warning_sent', 'customer', (int) $customer['id'], ['level' => 'warning_2']);
         });
+
+        try {
+            TelegramAlerts::check($this->telegram, $customer, $subId, $quota, $total);
+        } catch (\Throwable) {
+            error_log('Telegram alert check failed for customer '.$customerId);
+        }
 
         // فقط محاسبه و نمایش — JaySub سرویس را قطع نمی‌کند.
         if ($subscription['status'] === 'exhausted') {
