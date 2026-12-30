@@ -1135,7 +1135,7 @@ if (preg_match('#^/admin/panels/(\d+)/assign$#', $uri, $m) && $method === 'POST'
 if ($uri === '/admin/telegram' && $method === 'GET') {
     requireAdmin();
     $tab = trim($_GET['tab'] ?? 'overview');
-    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity', 'users'], true)) {
+    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity', 'users', 'announce'], true)) {
         $tab = 'overview';
     }
     $token = trim((string) SettingsService::get('telegram_bot_token', ''));
@@ -1169,11 +1169,23 @@ if ($uri === '/admin/telegram' && $method === 'POST') {
     requireAdmin();
     requireCsrf();
     $tab = trim($_GET['tab'] ?? $_POST['tab'] ?? 'overview');
-    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity', 'users'], true)) {
+    if (!in_array($tab, ['overview', 'setup', 'proxy', 'activity', 'users', 'announce'], true)) {
         $tab = 'overview';
     }
     $action = $_POST['action'] ?? 'save_setup';
     $redirect = '/admin/telegram?tab=' . rawurlencode($tab);
+
+    if ($action === 'announce') {
+        header('Content-Type: application/json; charset=utf-8');
+        try {
+            echo json_encode(\App\Services\TelegramAnnouncement::dispatch(app_telegram($config)));
+        } catch (InvalidArgumentException $e) {
+            echo json_encode(['error'=>$e->getMessage()]);
+        } catch (Throwable) {
+            echo json_encode(['error'=>'ارسال متوقف شد. نتیجه را در فعالیت ربات بررسی کنید.']);
+        }
+        exit;
+    }
 
     if ($action === 'recipient') {
         $mode = $_POST['mode'] ?? '';

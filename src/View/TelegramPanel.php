@@ -14,6 +14,46 @@ final class TelegramPanel
         return htmlspecialchars($s, ENT_QUOTES | ENT_SUBSTITUTE, 'UTF-8');
     }
 
+    public static function announcements(string $csrf, array $state): string
+    {
+        $rows = \App\Services\TelegramAnnouncement::recipients();
+        $count = count(\App\Services\TelegramAnnouncement::targets($rows, 'all'));
+        $options = '';
+        foreach ($rows as $row) {
+            $name = self::esc($row['name'].' · '.$row['username'].' #'.$row['id']);
+            $options .= '<option value="'.(int)$row['id'].'">'.$name.'</option>';
+        }
+        $disabled = (!$count || !$state['enabled'] || $state['token'] === '') ? 'disabled' : '';
+        $note = $disabled ? 'گیرندگان فعال، توکن و تنظیمات ارسال را بررسی کنید.' :
+            'فقط کاربران فعال دارای پنل و شناسه تلگرام با اعلان روشن پیام می‌گیرند. هر گفت‌وگو یک‌بار.';
+        $script = Assets::url('js/telegram-announce.js');
+        return <<<HTML
+<style>
+#tg-news {display:grid;gap:1rem}
+#tg-news label {display:grid;gap:.45rem;min-width:0}
+#tg-news :is(input,textarea,select){background:#10182b;border:1px solid #354466;border-radius:12px;padding:.85rem;color:#eef2ff;width:100%;min-width:0;font:inherit;box-sizing:border-box}
+#tg-news :focus{outline:2px solid #8865fa}
+#tg-news textarea{resize:vertical;line-height:1.9}
+#tg-news button{width:100%;min-height:46px}
+</style>
+<h3>اطلاع‌رسانی</h3>
+<form id="tg-news" action="/admin/telegram?tab=announce" method="post">
+$csrf<input type="hidden" name="action" value="announce">
+<label>عنوان<input name="title" maxlength="100" placeholder="مثلاً تغییر زمان پشتیبانی" required></label>
+<label>گیرنده<select name="target" required>
+<option value="" selected disabled>انتخاب گیرنده</option>
+<option value="all">همه کاربران فعال ($count گفت‌وگو)</option>
+<optgroup label="کاربر خاص">$options</optgroup>
+</select></label>
+<small class="muted">$note</small>
+<label>متن پیام<textarea rows="7" name="body" maxlength="3500" required placeholder="متن اطلاعیه را بنویسید…"></textarea></label>
+<output role="status" aria-live="polite"></output>
+<button type="submit" class="btn btn-primary" $disabled>ارسال</button>
+</form>
+<script defer src="$script"></script>
+HTML;
+    }
+
     public static function users(array $state, string $csrf): string
     {
         $query = is_string($_GET['q'] ?? null) ? trim($_GET['q']) : '';
