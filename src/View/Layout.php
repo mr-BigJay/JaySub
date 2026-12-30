@@ -1205,6 +1205,7 @@ HTML;
             'overview' => 'نمای کلی',
             'setup' => 'ستاپ ربات',
             'proxy' => 'پروکسی',
+            'activity' => 'فعالیت ربات',
         ];
         $nav = '';
         foreach ($tabs as $key => $label) {
@@ -1232,7 +1233,7 @@ HTML;
                 <div class="tg-stat-card"><span class="tg-stat-label">توکن</span><span class="tg-stat-val mono">' . htmlspecialchars(\App\Services\TelegramService::maskToken($state['token']), ENT_QUOTES, 'UTF-8') . '</span></div>
                 <div class="tg-stat-card"><span class="tg-stat-label">اعلان مشتری</span><span class="tg-stat-val">' . ($state['enabled'] ? 'فعال' : 'غیرفعال') . '</span></div>
                 <div class="tg-stat-card"><span class="tg-stat-label">Chat ID ادمین</span><span class="tg-stat-val">' . htmlspecialchars($state['admin_chat_id'] !== '' ? $state['admin_chat_id'] : '—', ENT_QUOTES, 'UTF-8') . '</span></div>
-                <div class="tg-stat-card"><span class="tg-stat-label">پروکسی</span><span class="tg-stat-val">' . ($state['proxy_enabled'] ? htmlspecialchars($state['proxy_url'], ENT_QUOTES, 'UTF-8') : 'مستقیم (بدون پروکسی)') . '</span></div>
+                <div class="tg-stat-card"><span class="tg-stat-label">پروکسی</span><span class="tg-stat-val">' . ($state['proxy_enabled'] ? (!empty($state['pool_mode']) ? 'انتخاب خودکار' : 'پروکسی دستی') : 'مستقیم (بدون پروکسی)') . '</span></div>
             </div>
             <form method="post" action="/admin/telegram?tab=overview" class="toolbar" style="margin-top:1rem">' . $csrfField . '
                 <input type="hidden" name="action" value="test">
@@ -1253,11 +1254,15 @@ HTML;
                 <label class="check-row"><input type="checkbox" name="telegram_notifications_enabled" value="1"' . $chk . '> ارسال اعلان مصرف به مشتریان (Chat ID در پروفایل هر کاربر)</label>
                 <button class="btn btn-primary" type="submit">ذخیره ستاپ</button>
             </form>';
+        } elseif ($activeTab === 'activity') {
+            $content = TelegramPanel::activity();
         } else {
             $proxyUrl = htmlspecialchars($state['proxy_url'], ENT_QUOTES, 'UTF-8');
             $v2ray = htmlspecialchars($state['v2ray_config'], ENT_QUOTES, 'UTF-8');
-            $proxyOn = $state['proxy_enabled'] ? ' checked' : '';
-            $content = '<form class="stack" method="post" action="/admin/telegram?tab=proxy">' . $csrfField . '
+            $proxyOn = $state['proxy_enabled'] && empty($state['pool_mode']) ? ' checked' : '';
+            $content = TelegramPanel::pool($csrfField, $state['proxy_enabled'] && !empty($state['pool_mode']))
+                . '<details><summary style="cursor:pointer">تنظیمات دستی و کانفیگ قبلی</summary>'
+                . '<form class="stack" method="post" action="/admin/telegram?tab=proxy">' . $csrfField . '
                 <input type="hidden" name="action" value="save_proxy">
                 <p class="muted form-hint">سرور در ایران: ابتدا Xray/V2Ray را روی همین VPS با کانفیگ خودتان اجرا کنید (inbound SOCKS یا HTTP روی localhost). سپس آدرس پروکسی محلی را اینجا وارد کنید.</p>
                 <label class="check-row"><input type="checkbox" name="telegram_proxy_enabled" value="1"' . $proxyOn . '> استفاده از پروکسی برای api.telegram.org</label>
@@ -1273,8 +1278,8 @@ HTML;
             </form>
             <form method="post" action="/admin/telegram?tab=proxy" class="toolbar" style="margin-top:0.75rem">' . $csrfField . '
                 <input type="hidden" name="action" value="test">
-                <button class="btn btn-secondary" type="submit">تست اتصال از طریق پروکسی</button>
-            </form>';
+                <button class="btn btn-secondary" type="submit">ارسال پیام تست با مسیر فعال</button>
+            </form></details>';
         }
 
         return '<div class="tg-admin-page">' . $flashHtml . '
