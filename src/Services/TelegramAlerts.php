@@ -42,14 +42,16 @@ final class TelegramAlerts
                 throw new \InvalidArgumentException('شناسه عددی تلگرام را وارد کنید.');
             }
             if ($chat !== (string)$row['telegram_chat_id']) {
+                SettingsService::set('tg_invite_'.$id, null);
                 SettingsService::set('tg_user_'.$id, '0');
                 $db->prepare('UPDATE customers SET telegram_chat_id=? WHERE id=?')->execute([$chat,$id]);
             }
             return;
         }
-        if ($action === 'on' && !trim((string)$row['telegram_chat_id'])) {
+        if ($action === 'on' && !TelegramStart::bound($row['telegram_chat_id'])) {
             throw new \InvalidArgumentException('اول شناسه تلگرام را ثبت کنید.');
         }
+        if ($action === 'off') SettingsService::set('tg_invite_'.$id, null);
         SettingsService::set('tg_user_'.$id, $action === 'on' ? '1' : '0');
     }
 
@@ -57,7 +59,7 @@ final class TelegramAlerts
     {
         $id = (int)$customer['id'];
         $chat = trim((string)$customer['telegram_chat_id']);
-        if (!$chat || !$customer['is_active'] || !self::enabled($id)
+        if (!TelegramStart::bound($chat) || !$customer['is_active'] || !self::enabled($id)
             || SettingsService::get('telegram_notifications_enabled','1') !== '1') return false;
         $ok = false;
         try {
